@@ -1,11 +1,608 @@
-import { Pending } from '../../layouts/Pending'
+import { useEffect, useState } from 'react'
+import {
+  CheckCircle2,
+  ClipboardList,
+  Clock3,
+  Footprints,
+  MapPin,
+  Pill,
+  Plus,
+  RefreshCw,
+  Route,
+  ShieldAlert,
+  ShieldCheck,
+  Stethoscope,
+  Timer,
+  Trash2,
+  UserRound,
+  UsersRound,
+} from 'lucide-react'
+import {
+  get,
+  post,
+  ApiError,
+  type Audit,
+  type AuditHit,
+  type Catalog,
+  type DoctorQueueItem,
+  type DoctorSummary,
+  type Drug,
+  type SavedStep,
+  type User,
+} from '../../api'
 
-export default function Page() {
+type DutyStatus = 'ON_DUTY' | 'PAUSED' | 'OFF_DUTY'
+type DrugView = Drug & { price: number; stockQty: number; lowStock?: boolean }
+type RxLine = { drugId: number; qty: number; dosageUsage: string }
+type ExamOrderView = {
+  id: number
+  orderNo: string
+  naiveMinutes: number
+  optimizedMinutes: number
+  savedMinutes: number
+  status: string
+  totalAmount: number
+}
+type RxResult = { prescription: { id: number; rxNo: string; status: string }; audit: Audit }
+
+const dutyLabels: Record<DutyStatus, string> = {
+  ON_DUTY: '在岗',
+  PAUSED: '暂停接诊',
+  OFF_DUTY: '离岗',
+}
+const ruleNames: Record<string, string> = {
+  ALLERGY: '过敏史',
+  INTERACTION: '配伍禁忌',
+  DUPLICATE: '重复用药',
+  OVERDOSE: '超量用药',
+}
+
+export default function DoctorPage({ user }: { user: User }) {
+  const [summary, setSummary] = useState<DoctorSummary>()
+  const [queue, setQueue] = useState<DoctorQueueItem[]>([])
+  const [duty, setDuty] = useState<DutyStatus>('OFF_DUTY')
+  const [current, setCurrent] = useState<DoctorQueueItem | null>(null)
+
+  const [chiefComplaint, setChiefComplaint] = useState('')
+  const [presentIllness, setPresentIllness] = useState('')
+  const [diagnosis, setDiagnosis] = useState('')
+  const [advice, setAdvice] = useState('')
+  const [recordSaved, setRecordSaved] = useState(false)
+
+  const [drugs, setDrugs] = useState<DrugView[]>([])
+  const [lines, setLines] = useState<RxLine[]>([])
+  const [auditPreview, setAuditPreview] = useState<Audit | null>(null)
+  const [rxResult, setRxResult] = useState<RxResult | null>(null)
+  const [blocked, setBlocked] = useState<AuditHit[]>([])
+
+  const [catalog, setCatalog] = useState<Catalog | null>(null)
+  const [codes, setCodes] = useState<string[]>([])
+  const [order, setOrder] = useState<ExamOrderView | null>(null)
+  const [steps, setSteps] = useState<SavedStep[]>([])
+
+  const [tab, setTab] = useState<'rx' | 'exam'>('rx')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const onDuty = duty === 'ON_DUTY'
+
+  async function refresh() {
+    const [s, q] = await Promise.all([get<DoctorSummary>('/doctor/summary'), get<DoctorQueueItem[]>('/doctor/queue')])
+    setSummary(s)
+    setQueue(q)
+  }
+
+  useEffect(() => {
+    Promise.all([refresh(), get<DrugView[]>('/pharmacy/drugs'), get<Catalog>('/scheduling/exam-items')])
+      .then(([, drugList, cat]) => {
+        setDrugs(drugList)
+        setCatalog(cat)
+      })
+      .catch((e) => setError((e as Error).message))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  function fail(e: unknown) {
+    setError(e instanceof ApiError ? e.message : '操作失败，请检查后端服务后重试')
+  }
+
+  async function changeDuty(next: DutyStatus) {
+    setBusy(true)
+    setError('')
+    try {
+      await post('/doctor/duty-status', { onDutyStatus: next })
+      setDuty(next)
+      await refresh()
+    } catch (e) {
+      fail(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function call(item: DoctorQueueItem) {
+    setBusy(true)
+    setError('')
+    try {
+      await post(`/doctor/registrations/${item.id}/call`, {})
+      setCurrent(item)
+      setRecordSaved(false)
+      setChiefComplaint('')
+      setPresentIllness('')
+      setDiagnosis('')
+      setAdvice('')
+      setLines([])
+      setAuditPreview(null)
+      setRxResult(null)
+      setBlocked([])
+      setOrder(null)
+      setSteps([])
+      await refresh()
+    } catch (e) {
+      fail(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function saveRecord() {
+    if (!current) return
+    setBusy(true)
+    setError('')
+    try {
+      await post('/doctor/records', {
+        regId: current.id,
+        chiefComplaint,
+        presentIllness,
+        diagnosis,
+        advice,
+      })
+      setRecordSaved(true)
+    } catch (e) {
+      fail(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function addLine() {
+    const unused = drugs.find((d) => !lines.some((l) => l.drugId === d.id))
+    if (!unused) return
+    setLines([...lines, { drugId: unused.id, qty: 1, dosageUsage: '每日3次 每次1粒 饭后' }])
+  }
+
+  function updateLine(index: number, change: Partial<RxLine>) {
+    setLines(lines.map((l, i) => (i === index ? { ...l, ...change } : l)))
+    setAuditPreview(null)
+    setRxResult(null)
+  }
+
+  async function previewAudit() {
+    if (!current) return
+    setBusy(true)
+    setError('')
+    try {
+      const report = await post<Audit>('/audit/prescription', {
+        patientId: current.patientId,
+        items: lines.map((l) => ({ drugId: l.drugId, qty: l.qty })),
+      })
+      setAuditPreview(report)
+    } catch (e) {
+      fail(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function submitRx() {
+    if (!current) return
+    setBusy(true)
+    setError('')
+    setBlocked([])
+    try {
+      const result = await post<RxResult>('/doctor/prescriptions', {
+        regId: current.id,
+        items: lines,
+      })
+      setRxResult(result)
+      setAuditPreview(null)
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 422) {
+        setBlocked(e.auditHits)
+        setRxResult(null)
+      } else {
+        fail(e)
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function submitExam() {
+    if (!current) return
+    setBusy(true)
+    setError('')
+    try {
+      const created = await post<ExamOrderView>('/doctor/exam-orders', {
+        regId: current.id,
+        examCodes: codes,
+      })
+      setOrder(created)
+      const route = await get<SavedStep[]>(`/scheduling/exam-orders/${created.id}`)
+      setSteps(route)
+    } catch (e) {
+      fail(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function finish() {
+    if (!current) return
+    setBusy(true)
+    setError('')
+    try {
+      await post(`/doctor/registrations/${current.id}/finish`, {})
+      setCurrent(null)
+      await refresh()
+    } catch (e) {
+      fail(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const validLines =
+    lines.length > 0 &&
+    lines.every((l) => drugs.some((d) => d.id === l.drugId) && Number.isSafeInteger(l.qty) && l.qty > 0)
+
   return (
-    <Pending
-      title="医生工作站"
-      task="接诊、书写病历、开具处方与检查单"
-      branch="feat/xiongzhiwei-doctor-station"
-    />
+    <>
+      <div className="pagehead">
+        <div>
+          <h1>
+            <Stethoscope size={22} /> 医生工作站
+          </h1>
+          <p>
+            {user.realName} · 接诊队列、电子病历、处方审方与检查申请
+          </p>
+        </div>
+        <div className="switch" role="group" aria-label="接诊状态">
+          {(Object.keys(dutyLabels) as DutyStatus[]).map((status) => (
+            <button
+              key={status}
+              aria-pressed={duty === status}
+              disabled={busy}
+              onClick={() => changeDuty(status)}
+            >
+              {dutyLabels[status]}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="columns">
+        <div className="min-w-0 space-y-5">
+          <section className="panel">
+            <div className="linehead">
+              <h2>
+                <UsersRound /> 今日汇总
+              </h2>
+            </div>
+            <div className="rooms">
+              <label>
+                完诊
+                <span>{summary?.completed ?? 0}</span>
+              </label>
+              <label>
+                待诊
+                <span>{summary?.waiting ?? 0}</span>
+              </label>
+              <label>
+                余号
+                <span>{summary?.remainQuota ?? 0}</span>
+              </label>
+            </div>
+          </section>
+
+          <section className="panel">
+            <div className="linehead">
+              <h2>
+                <UserRound /> 待诊队列
+              </h2>
+              <button className="link" onClick={refresh}>
+                <RefreshCw size={15} /> 刷新
+              </button>
+            </div>
+            {queue.length === 0 ? (
+              <div className="empty">
+                <UsersRound size={34} /> 暂无已缴费的待诊患者
+              </div>
+            ) : (
+              <ol className="steps">
+                {queue.map((item) => (
+                  <li key={item.id}>
+                    <span className="dot">{item.queueNumber}</span>
+                    <div className="step-title">
+                      <b>{item.patientName ?? '未知患者'}</b>
+                      <span>
+                        挂号费 {item.regFee} 元 · {item.regNo}
+                      </span>
+                    </div>
+                    <div className="stats">
+                      {item.allergyTags ? (
+                        <span className="caution" style={{ padding: '2px 8px', borderRadius: 6 }}>
+                          过敏：{item.allergyTags}
+                        </span>
+                      ) : (
+                        <span className="hint">未记录过敏标签</span>
+                      )}
+                    </div>
+                    <button
+                      className="primary"
+                      style={{ width: 'auto', height: 36, marginTop: 10 }}
+                      disabled={!onDuty || busy}
+                      onClick={() => call(item)}
+                    >
+                      叫号接诊
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </section>
+
+          {current && (
+            <section className="panel">
+              <div className="linehead">
+                <h2>
+                  <ClipboardList /> 当前接诊 · {current.patientName ?? '未知患者'}
+                </h2>
+                <button className="link" onClick={finish} disabled={busy}>
+                  完诊
+                </button>
+              </div>
+              <fieldset disabled={busy}>
+                <label className="block mt-3">
+                  主诉
+                  <input
+                    className="control mt-2 w-full"
+                    value={chiefComplaint}
+                    onChange={(e) => setChiefComplaint(e.target.value)}
+                    placeholder="患者主要就诊原因"
+                  />
+                </label>
+                <label className="block mt-3">
+                  现病史
+                  <textarea
+                    className="control mt-2 w-full"
+                    rows={3}
+                    value={presentIllness}
+                    onChange={(e) => setPresentIllness(e.target.value)}
+                  />
+                </label>
+                <label className="block mt-3">
+                  临床诊断
+                  <input
+                    className="control mt-2 w-full"
+                    value={diagnosis}
+                    onChange={(e) => setDiagnosis(e.target.value)}
+                    placeholder="初步诊断结论"
+                  />
+                </label>
+                <label className="block mt-3">
+                  医嘱建议
+                  <input
+                    className="control mt-2 w-full"
+                    value={advice}
+                    onChange={(e) => setAdvice(e.target.value)}
+                  />
+                </label>
+                <button className="primary mt-4" onClick={saveRecord} disabled={!chiefComplaint || !diagnosis}>
+                  保存病历
+                </button>
+                {recordSaved && (
+                  <p className="hint mt-3">
+                    <CheckCircle2 size={15} /> 病历已保存
+                  </p>
+                )}
+              </fieldset>
+            </section>
+          )}
+        </div>
+
+        <div className="min-w-0 space-y-5">
+          <div className="switch" role="group" aria-label="业务页签">
+            <button aria-pressed={tab === 'rx'} onClick={() => setTab('rx')}>
+              <Pill size={16} /> 处方
+            </button>
+            <button aria-pressed={tab === 'exam'} onClick={() => setTab('exam')}>
+              <Route size={16} /> 检查申请
+            </button>
+          </div>
+
+          {!current && <div className="empty">请先在左侧叫号接诊，再开具处方或检查单</div>}
+
+          {current && tab === 'rx' && (
+            <section className="panel">
+              <h2>
+                <Pill /> 电子处方
+              </h2>
+              <div className="linehead">
+                <span className="hint">药品明细</span>
+                <button className="link" onClick={addLine} disabled={!drugs.some((d) => !lines.some((l) => l.drugId === d.id))}>
+                  <Plus size={16} /> 添加药品
+                </button>
+              </div>
+              {lines.map((line, i) => {
+                const drug = drugs.find((d) => d.id === line.drugId)
+                return (
+                  <div key={i} className="med">
+                    <div className="flex gap-2 items-center">
+                      <select
+                        className="control flex-1 min-w-0"
+                        value={line.drugId}
+                        aria-label={'药品' + (i + 1)}
+                        onChange={(e) => updateLine(i, { drugId: Number(e.target.value) })}
+                      >
+                        {drugs.map((d) => (
+                          <option key={d.id} value={d.id}>
+                            {d.name}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="number"
+                        aria-label={'数量' + (i + 1)}
+                        min="1"
+                        className="control"
+                        value={line.qty || ''}
+                        onChange={(e) => updateLine(i, { qty: Number(e.target.value) })}
+                      />
+                      <button aria-label="删除药品" onClick={() => setLines(lines.filter((_, j) => j !== i))}>
+                        <Trash2 size={17} />
+                      </button>
+                    </div>
+                    <input
+                      className="control mt-2 w-full"
+                      value={line.dosageUsage}
+                      aria-label={'用法用量' + (i + 1)}
+                      onChange={(e) => updateLine(i, { dosageUsage: e.target.value })}
+                    />
+                    {drug && (
+                      <p className="hint mt-2">
+                        {drug.category}　{drug.spec}　单价 {drug.price} 元　单次上限 {drug.maxSingleDose} {drug.unit}
+                      </p>
+                    )}
+                  </div>
+                )
+              })}
+              <div className="flex gap-2 mt-4">
+                <button className="outline-btn" style={{ width: 'auto' }} onClick={previewAudit} disabled={!validLines || busy}>
+                  <ShieldCheck size={17} /> 预检
+                </button>
+                <button className="primary" style={{ width: 'auto' }} onClick={submitRx} disabled={!validLines || busy}>
+                  提交处方
+                </button>
+              </div>
+
+              {auditPreview && (
+                <div className={'outcome mt-4 ' + auditPreview.status}>
+                  <ShieldCheck size={20} />
+                  {auditPreview.status === 'PASS' ? '预检通过' : auditPreview.status === 'WARN' ? '需要复核' : '阻断开方'} · 命中{' '}
+                  {auditPreview.hits.length} 条规则 · 耗时 {auditPreview.elapsedMs} ms
+                </div>
+              )}
+
+              {blocked.length > 0 && (
+                <div role="alert">
+                  <div className="outcome BLOCK">
+                    <ShieldAlert size={20} /> 处方被前置审方阻断，未生成账单
+                  </div>
+                  {blocked.map((hit) => (
+                    <article className="hit" key={hit.ruleCode}>
+                      <b className={hit.severity}>{ruleNames[hit.ruleType] ?? hit.ruleType}</b>　{hit.drugs.join('、')}
+                      <p>{hit.reason}</p>
+                      <p className="muted">{hit.suggestion}</p>
+                    </article>
+                  ))}
+                </div>
+              )}
+
+              {rxResult && (
+                <div className={`outcome mt-4 ${rxResult.audit.status}`}>
+                  <CheckCircle2 size={20} />
+                  {rxResult.audit.status === 'WARN'
+                    ? '处方已保存，含预警请复核，请勿重复提交'
+                    : '处方已提交，待缴费'}
+                  <span className="hint ml-auto">处方号 {rxResult.prescription.rxNo}</span>
+                </div>
+              )}
+            </section>
+          )}
+
+          {current && tab === 'exam' && (
+            <section className="panel">
+              <h2>
+                <Route /> 检查申请
+              </h2>
+              <p className="hint mt-2 mb-3">勾选本次检查项目，系统按 DAG 约束生成智能就诊路线</p>
+              {catalog?.items.map((item) => {
+                const active = codes.includes(item.examCode)
+                return (
+                  <div className="exam" key={item.examCode}>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={active}
+                        onChange={() =>
+                          setCodes(active ? codes.filter((c) => c !== item.examCode) : [...codes, item.examCode])
+                        }
+                      />
+                      {item.name}
+                      {item.requiresFasting ? <small>空腹</small> : null}
+                    </label>
+                  </div>
+                )
+              })}
+              <button className="primary mt-4" onClick={submitExam} disabled={!codes.length || busy}>
+                提交检查申请
+              </button>
+
+              {order && (
+                <>
+                  <div className="comparison mt-5">
+                    <div>
+                      <p className="hint">传统顺序　{order.naiveMinutes} 分钟</p>
+                      <p className="hint">智能调度　{order.optimizedMinutes} 分钟</p>
+                    </div>
+                    <div className="saved">
+                      <span>{order.savedMinutes >= 0 ? '预计节省' : '满足约束需多用'}</span>
+                      <div>
+                        <strong>{Math.abs(order.savedMinutes)}</strong> 分钟
+                      </div>
+                    </div>
+                  </div>
+                  <p className="hint mt-2">检查单号 {order.orderNo} · 待缴费</p>
+                  <ol className="steps mt-4">
+                    {steps.map((s, i) => (
+                      <li key={s.examCode}>
+                        <span className="dot">{i + 1}</span>
+                        <div className="step-title">
+                          <b>{s.examName}</b>
+                          <span>
+                            第 {s.startOffsetMin}–{s.endOffsetMin} 分钟
+                          </span>
+                        </div>
+                        <div className="stats">
+                          <span>
+                            <MapPin /> {s.floorNo}F
+                          </span>
+                          <span>
+                            <Footprints /> 步行 {s.walkMinutes} 分
+                          </span>
+                          <span>
+                            <Clock3 /> 等待 {s.waitMinutes} 分
+                          </span>
+                          <span>
+                            <Timer /> 检查 {s.serviceMinutes} 分
+                          </span>
+                        </div>
+                        <details className="hint">
+                          <summary>推荐原因</summary>
+                          <p>{s.reason}</p>
+                        </details>
+                      </li>
+                    ))}
+                  </ol>
+                </>
+              )}
+            </section>
+          )}
+
+          {error && <div role="alert">{error}</div>}
+        </div>
+      </div>
+    </>
   )
 }
