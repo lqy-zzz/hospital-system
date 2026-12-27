@@ -2,7 +2,7 @@
 
 - **负责模块**　收费结算、药房发药与库存管理、智能调度页面和队列联动
 - **专用分支**　`feat/gongyuhan-billing-pharmacy`
-- **版本**　v2.0 · 基于 `main` 的 `32495a9`，已完成事项为团队共享成果。
+- **版本**　v2.1 · 基于 `main` 最新定稿方案与 `API_CONTRACT.md` v1.1，已完成事项为团队共享成果。
 - **开工命令**　先确认工作区干净，再同步自己的远端分支。
   ```bash
   git fetch origin
@@ -11,6 +11,8 @@
   ```
 
 ---
+
+> **必读定稿文档（开工前核对）**：`docs/deliverables/00_SmartHIS系统流程与设计定稿方案.docx`（5 分钟全局定稿）、`docs/API_CONTRACT.md`（v1.1 含第 7 节跨模块联调约定）、`docs/REQUIREMENT_RESEARCH_GUIDE.md`（5 角色闭环与异常兜底手册）。
 
 ## 1 已完成事项与接口
 - `GET /api/v1/billing/pending` 查询待缴。`POST /api/v1/billing/{billId}/pay` 在事务中更新关联业务单。`GET /api/v1/billing/records` 返回缴费历史与今日实收。
@@ -55,3 +57,9 @@
 - **彩排分工**　分两次展示挂号费与处方、检查费结算，再发药并拖动 CT 滑块展示重排。
 - **提交前验证**　分别从仓库根目录执行 `cd backend && .\mvnw.cmd test` 和 `cd frontend && npm run build`。两项均通过后，在 PR 中附上结果及成功与异常场景的脱敏截图。
 - **合并规则**　仅通过 PR 合入 `main`。业务提交与任务卡分开。若 PR 包含专属卡差异，交组长单独集成业务提交，保留本分支两份卡。
+
+## 7 接口 v1.1 与异常兜底自检点（v2.1 增补）
+
+- **整方原子回滚与保账单**：发药 `POST /api/v1/pharmacy/prescriptions/{rxId}/dispense` 若任一明细库存不足或版本冲突，必须整张处方回滚至 `PAID`、先前已扣明细库存完整恢复、保留已付账单并返回 `409`；`AUDIT_BLOCKED` 处方绝不出现在待发药队列。
+- **试算 vs 排队模拟区分**：检查调度页滑块默认调用 `POST /api/v1/scheduling/optimize` 传入 `queueOverrides`（仅内存试算不写库）；仅授权角色（`ADMIN/DOCTOR/CASHIER`）显式确认后才调用 `POST /api/v1/scheduling/simulate-queue` 写入数据库，且不改写历史已保存的 `SavedStep[]` 路线。
+- **对账与状态流转**：收费完成（模拟支付）后确保挂号入队、处方置 `PAID`、检查置 `SCHEDULED`，与 `billing/records.todayTotal` 精确对账。
