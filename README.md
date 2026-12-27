@@ -70,10 +70,12 @@
 
 ## 6 核心文档索引
 
-- [本地启动指南](./docs/QUICKSTART.md) · [门诊骨架与核心引擎验收记录](./docs/verification/README.md)
+- **系统流程与设计定稿方案（5 分钟汇报版）**：[Word 规范版](./docs/deliverables/00_SmartHIS系统流程与设计定稿方案.docx) · [在线阅读版](./docs/deliverables/00_SmartHIS系统流程与设计定稿方案.md)
+- 需求调研与角色建模实操手册（已修正对齐 v1.1）：[docs/REQUIREMENT_RESEARCH_GUIDE.md](./docs/REQUIREMENT_RESEARCH_GUIDE.md)
+- [本地启动指南](./docs/QUICKSTART.md) · [门诊骨架与核心引擎验收记录](./docs/verification/README.md) · [联调回归记录](./docs/verification/INTEGRATION.md)
 - 工程总宪法与 Codex 规则：[AGENTS.md](./AGENTS.md)
 - 数据库建表 SQL：[docs/schema.sql](./docs/schema.sql)
 - 早高峰演示种子数据：[docs/seed_demo.sql](./docs/seed_demo.sql)
-- 统一接口契约：[docs/API_CONTRACT.md](./docs/API_CONTRACT.md)
+- 统一接口契约 v1.1：[docs/API_CONTRACT.md](./docs/API_CONTRACT.md)
 - Codex 主控启动提示词：[docs/CODEX_MASTER_PROMPT.md](./docs/CODEX_MASTER_PROMPT.md)
 - 八大实训文档交付体系（含规范 Word 版与高清工程图）：[docs/deliverables/README.md](./docs/deliverables/README.md)
