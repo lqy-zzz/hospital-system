@@ -10,7 +10,7 @@
 
 ---
 
-## 1. 你需要完成的功能与接口（详见 `docs/API_CONTRACT.md`）
+## 1 你需要完成的功能与接口（详见 `docs/API_CONTRACT.md`）
 - **后端 API**：
   - `POST /api/v1/auth/login`（登录返回 JWT + 角色信息）
   - `POST /api/v1/auth/register`（患者自助注册，同步建档）
@@ -23,7 +23,7 @@
   - `frontend/src/pages/patient/`（患者档案列表/新增编辑/过敏标签红标醒目显示/历史就诊时间轴）
 - **涉及数据表**：`sys_user`、`patient_profile`（只读引用 `registration`、`medical_record`、`prescription`、`exam_order` 查历史）。
 
-## 2. 严格边界（防炸仓红线）
+## 2 严格边界（防炸仓红线）
 - **✅ 只允许修改以下路径**：
   - `backend/src/main/java/com/smarthis/module/auth/**`
   - `backend/src/main/java/com/smarthis/module/patient/**`
@@ -31,7 +31,7 @@
   - `frontend/src/pages/patient/**`
 - **❌ 严禁修改**：`docs/schema.sql`、`AGENTS.md`、`backend/pom.xml`、`frontend/package.json`、`common/` 以及其他队友的模块目录（如需调整请联系组长李青原）。
 
-## 3. 直接复制喂给任意 AI（豆包/DeepSeek/ChatGPT/Cursor/Codex）的提示词
+## 3 直接复制喂给任意 AI（豆包/DeepSeek/ChatGPT/Cursor/Codex）的提示词
 ```text
 你正在协助我完成 Java 医院系统（SmartHIS）的【认证鉴权与患者档案】模块。
 请先阅读仓库根目录的 AGENTS.md、docs/schema.sql 和 docs/API_CONTRACT.md 第 1 节。
@@ -43,7 +43,7 @@
 5. 完成后给出可直接验证的 curl/Postman 示例，并提醒我运行 .\mvnw.cmd test 和 npm run build 自检。
 ```
 
-## 4. 验收标准与 6 天节点
+## 4 验收标准与 6 天节点
 - **Day 2 晚（12-28 22:00）**：5 角色登录 + 患者增删改查后端接口跑通，群里发 Swagger/接口截图。
 - **Day 3 晚（12-29 22:00）**：登录页（一键填充 5 角色）+ 患者档案与历史就诊页面跑通，发界面截图并提交 PR 到 `main`。
 - **Day 5（12-31）**：配合全链路联调，确认给 `1 号患者（青霉素过敏）` 查看历史档案无报错。
