@@ -2,10 +2,12 @@
 
 - **角色**　组长 / 首席架构师 / 代码审查与联调总控
 - **分支**　`feat/lqy-core-engine`
-- **版本**　v2.0 · 基于 `main` 的 `32495a9`，已完成事项为团队共享成果。
+- **版本**　v2.1 · 基于 `main` 最新定稿方案与 `API_CONTRACT.md` v1.1，已完成事项为团队共享成果。
 - **开工命令**　`git fetch origin` 后切换到本分支，执行 `git merge --ff-only origin/feat/lqy-core-engine`。
 
 ---
+
+> **必读定稿文档（开工前核对）**：`docs/deliverables/00_SmartHIS系统流程与设计定稿方案.docx`（5 分钟全局定稿）、`docs/API_CONTRACT.md`（v1.1 含第 7 节跨模块联调约定）、`docs/REQUIREMENT_RESEARCH_GUIDE.md`（5 角色闭环与异常兜底手册）。
 
 ## 1 已完成事项与核心职责
 1. **公共工程**　Maven Wrapper、统一响应与异常处理、JWT 鉴权、五角色菜单和 Axios 请求封装已合入主干。
@@ -43,3 +45,9 @@
 - **彩排分工**　主持五角色联调，核对 28 项基线与新增测试，汇总数据库和页面证据。
 - **提交前验证**　分别从仓库根目录执行 `cd backend && .\mvnw.cmd test` 和 `cd frontend && npm run build`。两项均通过后，在 PR 中附上结果及成功与异常场景的脱敏截图。
 - **合并规则**　仅通过 PR 合入 `main`。业务提交与任务卡分开。若 PR 包含专属卡差异，交组长单独集成业务提交，保留本分支两份卡。
+
+## 6 接口 v1.1 与异常兜底自检点（v2.1 增补）
+
+- **版本校验**：核对 `docs/deliverables/00_SmartHIS系统流程与设计定稿方案.docx`、`docs/API_CONTRACT.md`（v1.1 含第 7 节）与 `docs/verification/INTEGRATION.md` 口径一致。
+- **PR 审查把关**：严格按白名单审查 5 位队友分支；若 PR 差异夹带专属任务卡，使用临时集成分支仅挑选业务提交合入 `main`。
+- **6 页面收口回归**：待患者、挂号、医生、收费、药房、看板 6 个前端页面合入后，组织独立 MySQL 8.4/8.0 端到端网页走查，更新 `06_测试计划与测试用例说明书.docx` 的 `TC-E2E-01/02` 实测结果。
