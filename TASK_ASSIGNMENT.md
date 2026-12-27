@@ -2,7 +2,7 @@
 
 - **负责模块**　医生打卡、接诊队列、电子病历、处方审方与检查申请
 - **专用分支**　`feat/xiongzhiwei-doctor-station`
-- **版本**　v2.0 · 基于 `main` 的 `32495a9`，已完成事项为团队共享成果。
+- **版本**　v2.1 · 基于 `main` 最新定稿方案与 `API_CONTRACT.md` v1.1，已完成事项为团队共享成果。
 - **开工命令**　先确认工作区干净，再同步自己的远端分支。
   ```bash
   git fetch origin
@@ -11,6 +11,8 @@
   ```
 
 ---
+
+> **必读定稿文档（开工前核对）**：`docs/deliverables/00_SmartHIS系统流程与设计定稿方案.docx`（5 分钟全局定稿）、`docs/API_CONTRACT.md`（v1.1 含第 7 节跨模块联调约定）、`docs/REQUIREMENT_RESEARCH_GUIDE.md`（5 角色闭环与异常兜底手册）。
 
 ## 1 已完成事项与接口
 - `POST /api/v1/doctor/duty-status` 支持在岗、暂停、离岗。`GET /api/v1/doctor/summary` 和 `GET /api/v1/doctor/queue` 返回今日汇总与已付挂号费的待诊队列。
@@ -52,3 +54,9 @@
 - **彩排分工**　演示赵测试的过敏阻断、换用可通过的演示处方和四项检查，交接收费窗口。
 - **提交前验证**　分别从仓库根目录执行 `cd backend && .\mvnw.cmd test` 和 `cd frontend && npm run build`。两项均通过后，在 PR 中附上结果及成功与异常场景的脱敏截图。
 - **合并规则**　仅通过 PR 合入 `main`。业务提交与任务卡分开。若 PR 包含专属卡差异，交组长单独集成业务提交，保留本分支两份卡。
+
+## 7 接口 v1.1 与异常兜底自检点（v2.1 增补）
+
+- **打卡与缴费门禁**：医生非 `ON_DUTY` 不可叫号；未缴挂号费的记录不会进入 `GET /api/v1/doctor/queue`（强行叫号返 `409`）。
+- **过敏标签 `null` 高亮**：队列接口返回 `allergyTags: null` 时，前端须高亮标注「未采集」，提醒医生当面核对并补录，严禁显示为「无过敏」（后端不因标签为空直接 `422` 阻断）。
+- **预检与正式开方口径**：预检 `POST /api/v1/audit/prescription` 返回 `200` 且不落库；正式开方 `POST /api/v1/doctor/prescriptions` 命中 `BLOCK` 返回 `422`、保留 `AUDIT_BLOCKED` 记录、不生成账单，前端逐条展示 `error.auditHits`；`WARN` 直接放行无需二次提交。
