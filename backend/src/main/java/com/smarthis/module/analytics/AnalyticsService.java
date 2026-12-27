@@ -2,6 +2,7 @@ package com.smarthis.module.analytics;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.*;
 
 public interface AnalyticsService {
@@ -23,6 +24,8 @@ public interface AnalyticsService {
             int predictedLoadPercent,
             String predictedLevel) {}
 
+    record QueueSample(LocalTime sampledAt, int queue) {}
+
     record Congestion(
             long deptId,
             String code,
@@ -33,8 +36,14 @@ public interface AnalyticsService {
             int waitMinutes,
             int hourlyLoadPercent,
             String level,
+            LocalTime sampledAt,
+            boolean forecastAvailable,
+            String forecastNote,
+            int sampleCount,
+            long sampleWindowSeconds,
             BigDecimal movingAverage,
             BigDecimal peakValleyFactor,
+            List<QueueSample> recentSamples,
             List<ForecastPoint> forecast) {}
 
     Overview overview();

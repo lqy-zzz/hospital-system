@@ -32,8 +32,14 @@ export type Congestion = {
   waitMinutes: number
   hourlyLoadPercent: number
   level: CongestionLevel
-  movingAverage: number
-  peakValleyFactor: number
+  sampledAt: string
+  forecastAvailable: boolean
+  forecastNote: string
+  sampleCount: number
+  sampleWindowSeconds: number
+  movingAverage: number | null
+  peakValleyFactor: number | null
+  recentSamples: { sampledAt: string; queue: number }[]
   forecast: ForecastPoint[]
 }
 

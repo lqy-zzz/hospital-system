@@ -15,6 +15,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.*;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class AnalyticsServiceImpl implements AnalyticsService {
@@ -28,12 +29,17 @@ public class AnalyticsServiceImpl implements AnalyticsService {
                     "ECG_ROOM", 1,
                     "PHARMACY", 7,
                     "CASHIER", 4);
+    private static final Duration SAMPLE_WINDOW = Duration.ofMinutes(20);
+    private static final Duration MINIMUM_SAMPLE_SPAN = Duration.ofSeconds(20);
+    private static final int MINIMUM_SAMPLE_COUNT = 3;
+    private static final int MAXIMUM_SAMPLE_COUNT = 12;
 
     private final AnalyticsMapper revenueStats;
     private final JdbcClient db;
     private final DepartmentMapper departments;
     private final DoctorScheduleMapper slots;
     private final DrugMapper drugs;
+    private final Map<Long, ArrayDeque<SampledQueue>> queueSamples = new ConcurrentHashMap<>();
 
     public AnalyticsServiceImpl(
             AnalyticsMapper revenueStats,
@@ -76,12 +82,16 @@ public class AnalyticsServiceImpl implements AnalyticsService {
                         .query(Long.class)
                         .single();
         long totalSavedMinutes =
-                db.sql("select coalesce(sum(saved_minutes),0) from exam_order")
+                db.sql(
+                                "select coalesce(sum(saved_minutes),0) from exam_order where"
+                                        + " created_at>=CURRENT_DATE")
                         .query(Long.class)
                         .single();
         BigDecimal averageSavedMinutes =
                 decimal(
-                                db.sql("select coalesce(avg(saved_minutes),0) from exam_order")
+                                db.sql(
+                                                "select coalesce(avg(saved_minutes),0) from exam_order"
+                                                        + " where created_at>=CURRENT_DATE")
                                         .query(BigDecimal.class)
                                         .single())
                         .setScale(1, RoundingMode.HALF_UP);
@@ -104,20 +114,20 @@ public class AnalyticsServiceImpl implements AnalyticsService {
 
     @Override
     public List<Congestion> congestion() {
-        LocalTime now = LocalTime.now();
+        Instant sampledAt = Instant.now();
         return departments.selectList(null).stream()
                 .filter(d -> Boolean.TRUE.equals(d.enabled))
-                .map(d -> buildCongestion(d, now))
+                .map(d -> buildCongestion(d, sampledAt))
                 .toList();
     }
 
-    private Congestion buildCongestion(Department department, LocalTime now) {
+    private Congestion buildCongestion(Department department, Instant sampledAt) {
         int queue = Math.max(0, department.currentQueueCount);
         int avgMinutes = Math.max(1, department.avgServiceMinutes);
         int waitMinutes = queue * avgMinutes;
         int load = loadPercent(waitMinutes);
-        List<HourlyCount> samples = hourlyDemand(department);
-        Forecast forecast = forecast(queue, avgMinutes, samples, now);
+        List<SampledQueue> samples = recordSample(department.id, queue, sampledAt);
+        Forecast forecast = forecast(queue, avgMinutes, samples);
         return new Congestion(
                 department.id,
                 department.code,
@@ -127,51 +137,105 @@ public class AnalyticsServiceImpl implements AnalyticsService {
                 queue,
                 waitMinutes,
                 load,
-                level(load),
+                level(waitMinutes),
+                sampledAt.atZone(ZoneId.systemDefault()).toLocalTime(),
+                forecast.available(),
+                forecast.note(),
+                samples.size(),
+                forecast.sampleWindowSeconds(),
                 forecast.movingAverage(),
                 forecast.peakValleyFactor(),
+                samples.stream()
+                        .map(
+                                sample ->
+                                        new QueueSample(
+                                                sample.sampledAt()
+                                                        .atZone(ZoneId.systemDefault())
+                                                        .toLocalTime(),
+                                                sample.queue()))
+                        .toList(),
                 forecast.points());
     }
 
     private Forecast forecast(
             int queue,
             int avgMinutes,
-            List<HourlyCount> samples,
-            LocalTime now) {
-        Map<Integer, Long> byHour = new HashMap<>();
-        for (HourlyCount sample : samples) byHour.put(sample.hour(), sample.count());
-
-        double[] series = new double[4];
-        series[0] = queue;
-        for (int offset = 1; offset < series.length; offset++) {
-            int hour = Math.floorMod(now.getHour() - offset, 24);
-            series[offset] = byHour.getOrDefault(hour, 0L);
+            List<SampledQueue> samples) {
+        long windowSeconds =
+                samples.size() < 2
+                        ? 0
+                        : Duration.between(
+                                                samples.getFirst().sampledAt(),
+                                                samples.getLast().sampledAt())
+                                        .toSeconds();
+        if (samples.size() < MINIMUM_SAMPLE_COUNT) {
+            return new Forecast(
+                    false,
+                    "真实队列样本 "
+                            + samples.size()
+                            + "/"
+                            + MINIMUM_SAMPLE_COUNT
+                            + "，仍在采样，暂不预测；当前队列不会冒充预测值。",
+                    windowSeconds,
+                    null,
+                    null,
+                    List.of());
         }
-        double sum = Arrays.stream(series).sum();
-        double maximum = Arrays.stream(series).max().orElse(0);
-        double movingAverage = sum / series.length;
+        if (windowSeconds < MINIMUM_SAMPLE_SPAN.toSeconds()) {
+            return new Forecast(
+                    false,
+                    "采样窗口仅 "
+                            + windowSeconds
+                            + " 秒，尚未达到 "
+                            + MINIMUM_SAMPLE_SPAN.toSeconds()
+                            + " 秒，暂不预测。",
+                    windowSeconds,
+                    null,
+                    null,
+                    List.of());
+        }
+
+        double sum = samples.stream().mapToDouble(SampledQueue::queue).sum();
+        double movingAverage = sum / samples.size();
+        double maximum = samples.stream().mapToInt(SampledQueue::queue).max().orElse(0);
         double rawPeakValley = (maximum + 1) / (movingAverage + 1);
         double peakValley = clamp(rawPeakValley, 0.5, 3.0);
-        double trendFactor = clamp(1 + (peakValley - 1) * 0.05, 0.96, 1.08);
-
+        double rawHourlyTrend =
+                (samples.getLast().queue() - samples.getFirst().queue())
+                        * 3600.0
+                        / windowSeconds;
+        double hourlyTrendCap = Math.max(2, movingAverage * 0.35);
+        double hourlyTrend = clamp(rawHourlyTrend, -hourlyTrendCap, hourlyTrendCap);
         int firstQueue =
                 (int)
                         Math.max(
                                 0,
                                 Math.round(
-                                        (queue * 0.62 + movingAverage * 0.38) * trendFactor));
+                                        samples.getLast().queue() * 0.55
+                                                + movingAverage * 0.45
+                                                + hourlyTrend));
         int secondQueue =
                 (int)
                         Math.max(
                                 0,
                                 Math.round(
-                                        (queue * 0.38 + movingAverage * 0.62) * trendFactor));
+                                        samples.getLast().queue() * 0.35
+                                                + movingAverage * 0.65
+                                                + hourlyTrend * 0.5));
         List<ForecastPoint> points =
                 List.of(
                         point(1, firstQueue, avgMinutes),
                         point(2, secondQueue, avgMinutes));
         return new Forecast(
-                decimal(movingAverage), decimal(peakValley), points);
+                true,
+                "基于近 20 分钟 "
+                        + samples.size()
+                        + " 个真实队列样本，采用滑动平均与线性趋势外推；未纳入突发停诊、"
+                        + "政策调整或极端事件。",
+                windowSeconds,
+                decimal(movingAverage),
+                decimal(peakValley),
+                points);
     }
 
     private ForecastPoint point(int hourOffset, int queue, int avgMinutes) {
@@ -183,49 +247,20 @@ public class AnalyticsServiceImpl implements AnalyticsService {
                 queue,
                 wait,
                 load,
-                level(load));
+                level(wait));
     }
 
-    private List<HourlyCount> hourlyDemand(Department department) {
-        String type = department.deptType == null ? "" : department.deptType.toUpperCase(Locale.ROOT);
-        return switch (type) {
-            case "OUTPATIENT" ->
-                    db.sql(
-                                    "select extract(hour from created_at) hour_bucket, count(*) total"
-                                            + " from registration where created_at>=CURRENT_DATE"
-                                            + " and dept_id=? and status<>'CANCELLED' group by"
-                                            + " extract(hour from created_at)")
-                            .param(department.id)
-                            .query((rs, row) -> new HourlyCount(rs.getInt(1), rs.getLong(2)))
-                            .list();
-            case "EXAM" ->
-                    db.sql(
-                                    "select extract(hour from o.created_at) hour_bucket,"
-                                            + " count(distinct o.id) total from exam_order o join"
-                                            + " exam_schedule_plan p on p.exam_order_id=o.id where"
-                                            + " o.created_at>=CURRENT_DATE and p.dept_id=? group"
-                                            + " by extract(hour from o.created_at)")
-                            .param(department.id)
-                            .query((rs, row) -> new HourlyCount(rs.getInt(1), rs.getLong(2)))
-                            .list();
-            case "PHARMACY" ->
-                    db.sql(
-                                    "select extract(hour from created_at) hour_bucket, count(*) total"
-                                            + " from prescription where"
-                                            + " created_at>=CURRENT_DATE group by extract(hour from"
-                                            + " created_at)")
-                            .query((rs, row) -> new HourlyCount(rs.getInt(1), rs.getLong(2)))
-                            .list();
-            case "CASHIER" ->
-                    db.sql(
-                                    "select extract(hour from created_at) hour_bucket, count(*) total"
-                                            + " from billing_record where"
-                                            + " created_at>=CURRENT_DATE group by extract(hour from"
-                                            + " created_at)")
-                            .query((rs, row) -> new HourlyCount(rs.getInt(1), rs.getLong(2)))
-                            .list();
-            default -> List.of();
-        };
+    private List<SampledQueue> recordSample(long deptId, int queue, Instant sampledAt) {
+        ArrayDeque<SampledQueue> history = queueSamples.computeIfAbsent(deptId, key -> new ArrayDeque<>());
+        synchronized (history) {
+            Instant cutoff = sampledAt.minus(SAMPLE_WINDOW);
+            while (!history.isEmpty() && history.getFirst().sampledAt().isBefore(cutoff)) {
+                history.removeFirst();
+            }
+            history.addLast(new SampledQueue(sampledAt, queue));
+            while (history.size() > MAXIMUM_SAMPLE_COUNT) history.removeFirst();
+            return new ArrayList<>(history);
+        }
     }
 
     @Override
@@ -245,12 +280,6 @@ public class AnalyticsServiceImpl implements AnalyticsService {
                             .params(entry.getValue(), entry.getKey())
                             .update());
         }
-        changed(
-                db.sql(
-                                "update patient_profile set allergy_tags='青霉素',"
-                                        + " emergency_note='青霉素类药物严重皮疹过敏史（演示重置）'"
-                                        + " where patient_no='P20261227001'")
-                        .update());
         var ibuprofen = found(drugs.selectById(7));
         changed(
                 db.sql(
@@ -266,16 +295,16 @@ public class AnalyticsServiceImpl implements AnalyticsService {
                                     + " and version=?")
                         .param(slot.version)
                         .update());
-        return "早高峰演示场景已重置：排队、过敏史、余号和库存均已恢复，业务记录已保留";
+        return "早高峰演示场景已重置：科室排队、3 号排班余量和布洛芬库存已恢复；业务记录与患者档案保持不变";
     }
 
     private static int loadPercent(int waitMinutes) {
         return (int) Math.round(waitMinutes * 100.0 / 60.0);
     }
 
-    private static String level(int loadPercent) {
-        if (loadPercent >= 90) return "HIGH";
-        if (loadPercent >= 50) return "MEDIUM";
+    private static String level(int waitMinutes) {
+        if (waitMinutes >= 60) return "HIGH";
+        if (waitMinutes >= 30) return "MEDIUM";
         return "LOW";
     }
 
@@ -291,9 +320,12 @@ public class AnalyticsServiceImpl implements AnalyticsService {
         return BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP);
     }
 
-    private record HourlyCount(int hour, long count) {}
+    private record SampledQueue(Instant sampledAt, int queue) {}
 
     private record Forecast(
+            boolean available,
+            String note,
+            long sampleWindowSeconds,
             BigDecimal movingAverage,
             BigDecimal peakValleyFactor,
             List<ForecastPoint> points) {}

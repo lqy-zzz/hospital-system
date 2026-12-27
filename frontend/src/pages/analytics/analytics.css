@@ -316,6 +316,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1.45fr) minmax(340px, 0.9fr);
   gap: 15px;
+  align-items: start;
   margin-top: 15px;
 }
 
@@ -403,8 +404,95 @@
 }
 
 .ana-chart-congestion {
-  height: 382px;
+  height: 342px;
   margin-top: 10px;
+}
+
+.ana-heatmap {
+  display: grid;
+  grid-template-columns: 58px repeat(8, minmax(46px, 1fr));
+  gap: 4px;
+  overflow-x: auto;
+  margin-top: 4px;
+  padding: 10px 8px;
+  border: 1px solid #e8eef3;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.ana-heatmap-label {
+  overflow: hidden;
+  color: #7c90a3;
+  font-size: 10px;
+  line-height: 1.25;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ana-heatmap-corner {
+  align-self: center;
+  font-weight: 700;
+}
+
+.ana-heatmap-row {
+  display: contents;
+}
+
+.ana-heatmap-row-label {
+  display: flex;
+  align-items: center;
+  color: #4f687e;
+  font-size: 10px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.ana-heat-cell {
+  display: grid;
+  place-items: center;
+  min-height: 30px;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+.ana-heat-LOW {
+  color: #0369a1;
+  background: #e0f2fe;
+}
+
+.ana-heat-MEDIUM {
+  color: #92400e;
+  background: #fef3c7;
+}
+
+.ana-heat-HIGH {
+  color: #b91c1c;
+  background: #fee2e2;
+}
+
+.ana-heat-none {
+  color: #94a3b8;
+  background: #eef2f6;
+  border: 1px dashed #d5dfe8;
+}
+
+.ana-method-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 9px;
+  color: #7b8fa2;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.ana-method-note svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: #0284c7;
 }
 
 .ana-chart-revenue {
@@ -699,6 +787,48 @@
   background: linear-gradient(90deg, color-mix(in srgb, var(--dept) 72%, white), var(--dept));
 }
 
+.ana-sample-trend {
+  margin-top: 11px;
+  border-top: 1px solid #edf2f6;
+  padding-top: 9px;
+}
+
+.ana-sample-trend > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #899aac;
+  font-size: 9px;
+}
+
+.ana-sample-trend b {
+  color: #52708a;
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ana-sample-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  height: 38px;
+  overflow: hidden;
+  margin-top: 5px;
+  border-radius: 7px;
+  padding: 0 8px;
+  background:
+    linear-gradient(180deg, #f8fbfd, #f1f7fb),
+    white;
+}
+
+.ana-sample-bars i {
+  flex: 1 1 0;
+  min-width: 4px;
+  max-width: 12px;
+  border-radius: 3px 3px 0 0;
+  background: linear-gradient(180deg, #7dd3fc, #0284c7);
+}
+
 .ana-forecast {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -744,6 +874,21 @@
 
 .ana-forecast-factor b {
   color: var(--dept);
+}
+
+.ana-forecast-empty {
+  grid-column: 1 / -1;
+  border: 1px dashed #d7e2eb;
+  background: #f8fafc !important;
+}
+
+.ana-forecast-empty b {
+  color: #60768c;
+}
+
+.ana-forecast-empty span {
+  white-space: normal !important;
+  line-height: 1.45;
 }
 
 .ana-refresh-note {

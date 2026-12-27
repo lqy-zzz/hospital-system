@@ -23,6 +23,7 @@ function dateKey(date: Date) {
 export function CongestionChart({ data }: { data: Congestion[] }) {
   const ref = useRef<HTMLDivElement>(null)
   const ordered = [...data].sort((a, b) => b.waitMinutes - a.waitMinutes)
+  const hasForecast = ordered.some((item) => item.forecastAvailable)
 
   useEffect(() => {
     if (!ref.current) return
@@ -43,7 +44,9 @@ export function CongestionChart({ data }: { data: Congestion[] }) {
         itemWidth: 12,
         itemHeight: 8,
         textStyle: { color: '#64748b', fontSize: 12 },
-        data: ['当前排队', '1 小时预测', '2 小时预测'],
+        data: hasForecast
+          ? ['当前排队', '1 小时预测', '2 小时预测']
+          : ['当前排队'],
       },
       grid: { left: 112, right: 34, top: 44, bottom: 24, containLabel: false },
       xAxis: {
@@ -90,20 +93,28 @@ export function CongestionChart({ data }: { data: Congestion[] }) {
             formatter: '{c}',
           },
         },
-        {
-          name: '1 小时预测',
-          type: 'bar',
-          barWidth: 6,
-          data: ordered.map((item) => item.forecast[0]?.predictedQueue ?? item.queue),
-          itemStyle: { color: '#7dd3fc', borderRadius: [0, 4, 4, 0] },
-        },
-        {
-          name: '2 小时预测',
-          type: 'bar',
-          barWidth: 6,
-          data: ordered.map((item) => item.forecast[1]?.predictedQueue ?? item.queue),
-          itemStyle: { color: '#f59e0b', borderRadius: [0, 4, 4, 0] },
-        },
+        ...(hasForecast
+          ? [
+              {
+                name: '1 小时预测',
+                type: 'bar',
+                barWidth: 6,
+                data: ordered.map((item) =>
+                  item.forecastAvailable ? (item.forecast[0]?.predictedQueue ?? null) : null,
+                ),
+                itemStyle: { color: '#7dd3fc', borderRadius: [0, 4, 4, 0] },
+              },
+              {
+                name: '2 小时预测',
+                type: 'bar',
+                barWidth: 6,
+                data: ordered.map((item) =>
+                  item.forecastAvailable ? (item.forecast[1]?.predictedQueue ?? null) : null,
+                ),
+                itemStyle: { color: '#f59e0b', borderRadius: [0, 4, 4, 0] },
+              },
+            ]
+          : []),
       ],
     })
     const observer = new ResizeObserver(() => chart.resize())
@@ -112,14 +123,18 @@ export function CongestionChart({ data }: { data: Congestion[] }) {
       observer.disconnect()
       chart.dispose()
     }
-  }, [data])
+  }, [data, hasForecast])
 
   return (
     <div
       ref={ref}
       className="ana-chart ana-chart-congestion"
       role="img"
-      aria-label="各科室当前排队人数与未来两小时拥堵预测"
+      aria-label={
+        hasForecast
+          ? '各科室当前排队人数与未来两小时拥堵预测'
+          : '各科室当前排队人数，实时样本不足，尚未生成预测'
+      }
     />
   )
 }

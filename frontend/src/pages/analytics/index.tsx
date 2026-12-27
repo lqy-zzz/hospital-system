@@ -147,7 +147,7 @@ export default function AnalyticsPage({ user }: { user: User }) {
           label: '平均省时',
           value: Number(overview.averageSavedMinutes).toFixed(1),
           unit: '分钟',
-          detail: `累计为患者节省 ${overview.totalSavedMinutes} 分钟`,
+          detail: `今日检查单累计节省 ${overview.totalSavedMinutes} 分钟`,
           icon: Clock3,
           tone: 'violet',
         },
@@ -167,6 +167,42 @@ export default function AnalyticsPage({ user }: { user: User }) {
   const peak = sortedCongestion[0]
   const totalWaiting = congestion.reduce((sum, item) => sum + item.queue, 0)
   const revenueTotal = revenue.reduce((sum, item) => sum + Number(item.amount), 0)
+  const heatRows = [
+    {
+      label: '当前',
+      cell: (item: Congestion) => ({
+        percent: item.hourlyLoadPercent,
+        level: item.level,
+        title: `${item.name}当前排队 ${item.queue} 人，预计等待 ${item.waitMinutes} 分钟`,
+      }),
+    },
+    {
+      label: '1 小时后',
+      cell: (item: Congestion) => {
+        const point = item.forecastAvailable ? item.forecast[0] : undefined
+        return point
+          ? {
+              percent: point.predictedLoadPercent,
+              level: point.predictedLevel,
+              title: `${item.name}${point.label}预测 ${point.predictedQueue} 人`,
+            }
+          : null
+      },
+    },
+    {
+      label: '2 小时后',
+      cell: (item: Congestion) => {
+        const point = item.forecastAvailable ? item.forecast[1] : undefined
+        return point
+          ? {
+              percent: point.predictedLoadPercent,
+              level: point.predictedLevel,
+              title: `${item.name}${point.label}预测 ${point.predictedQueue} 人`,
+            }
+          : null
+      },
+    },
+  ]
 
   return (
     <div className="ana-page">
@@ -260,7 +296,7 @@ export default function AnalyticsPage({ user }: { user: User }) {
               </span>
               <div>
                 <h2>科室实时拥堵与两小时预测</h2>
-                <p>当前排队来自科室实时数据，预测结合近时段业务量与峰谷系数计算</p>
+                <p>当前排队来自数据库实时快照，预测仅使用近 20 分钟真实队列采样</p>
               </div>
             </div>
             <span className={'ana-status ' + (highCount > 0 ? 'ana-status-red' : 'ana-status-green')}>
@@ -271,6 +307,44 @@ export default function AnalyticsPage({ user }: { user: User }) {
           {congestion.length > 0 ? (
             <>
               <CongestionChart data={congestion} />
+              <div
+                className="ana-heatmap"
+                role="img"
+                aria-label="各科室当前、未来一小时和两小时负荷热力图"
+              >
+                <div className="ana-heatmap-label ana-heatmap-corner">负荷热度</div>
+                {congestion.map((item) => (
+                  <div className="ana-heatmap-label" key={item.deptId} title={item.name}>
+                    {item.name}
+                  </div>
+                ))}
+                {heatRows.map((row) => (
+                  <div className="ana-heatmap-row" key={row.label}>
+                    <b className="ana-heatmap-row-label">{row.label}</b>
+                    {congestion.map((item) => {
+                      const value = row.cell(item)
+                      return (
+                        <span
+                          key={item.deptId}
+                          className={
+                            value
+                              ? `ana-heat-cell ana-heat-${value.level}`
+                              : 'ana-heat-cell ana-heat-none'
+                          }
+                          title={value?.title || `${item.name}样本不足，暂不预测`}
+                        >
+                          {value ? `${value.percent}%` : '—'}
+                        </span>
+                      )
+                    })}
+                  </div>
+                ))}
+              </div>
+              <p className="ana-method-note">
+                <DatabaseZap size={14} />
+                口径：至少 3 个真实采样点且时间跨度满 20
+                秒才外推；样本不足显示“—”，不会把当前负荷标成预测。
+              </p>
               <div className="ana-insight-row">
                 <div>
                   <span className="ana-insight-icon ana-insight-red">
@@ -297,7 +371,9 @@ export default function AnalyticsPage({ user }: { user: User }) {
                   <p>
                     <small>预测峰值系数</small>
                     <b>
-                      {peak ? Math.max(1, Number(peak.peakValleyFactor)).toFixed(2) : '—'}
+                      {peak?.forecastAvailable && peak.peakValleyFactor != null
+                        ? Math.max(1, Number(peak.peakValleyFactor)).toFixed(2)
+                        : '暂无数据'}
                     </b>
                   </p>
                 </div>
@@ -399,19 +475,57 @@ export default function AnalyticsPage({ user }: { user: User }) {
                     <i style={{ width: percentWidth(item.hourlyLoadPercent) }} />
                   </div>
                 </div>
-                <div className="ana-forecast">
-                  {item.forecast.map((point) => (
-                    <div key={point.hourOffset}>
-                      <small>{point.label}</small>
-                      <b>{point.predictedQueue} 人</b>
-                      <span>{point.predictedLoadPercent}% 负荷</span>
-                    </div>
-                  ))}
-                  <div className="ana-forecast-factor">
-                    <small>峰谷系数</small>
-                    <b>{Number(item.peakValleyFactor).toFixed(2)}</b>
-                    <span>{item.deptType in typeLabel ? typeLabel[item.deptType] : '科室'}</span>
+                <div className="ana-sample-trend">
+                  <div>
+                    <span>真实队列采样</span>
+                    <b>
+                      {item.sampleCount} 点 · {item.sampleWindowSeconds} 秒
+                    </b>
                   </div>
+                  <div
+                    className="ana-sample-bars"
+                    role="img"
+                    aria-label={`${item.name}最近 ${item.recentSamples.length} 次真实采样`}
+                  >
+                    {item.recentSamples.slice(-8).map((sample, index, recent) => {
+                      const maximum = Math.max(...recent.map((point) => point.queue), 1)
+                      return (
+                        <i
+                          key={`${sample.sampledAt}-${index}`}
+                          style={{
+                            height: `${Math.max(12, Math.round((sample.queue / maximum) * 36))}px`,
+                          }}
+                          title={`${sample.sampledAt} · ${sample.queue} 人`}
+                        />
+                      )
+                    })}
+                  </div>
+                </div>
+                <div className="ana-forecast">
+                  {item.forecastAvailable ? (
+                    <>
+                      {item.forecast.map((point) => (
+                        <div key={point.hourOffset}>
+                          <small>{point.label}</small>
+                          <b>{point.predictedQueue} 人</b>
+                          <span>{point.predictedLoadPercent}% 负荷</span>
+                        </div>
+                      ))}
+                      <div className="ana-forecast-factor">
+                        <small>峰谷系数</small>
+                        <b>{Number(item.peakValleyFactor).toFixed(2)}</b>
+                        <span>
+                          {item.deptType in typeLabel ? typeLabel[item.deptType] : '科室'}
+                        </span>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="ana-forecast-empty">
+                      <small>未来两小时</small>
+                      <b>样本不足，暂不预测</b>
+                      <span>{item.forecastNote}</span>
+                    </div>
+                  )}
                 </div>
               </article>
             ))}
@@ -426,7 +540,7 @@ export default function AnalyticsPage({ user }: { user: User }) {
 
       <footer className="ana-footnote">
         <ShieldAlert size={14} />
-        所有指标均由本地数据库实时聚合，拥堵预测仅用于实训演示与运营辅助，不替代临床判断。
+        指标由本地数据库实时聚合，预测只基于真实队列采样，仅用于实训演示与运营辅助。
       </footer>
 
       {confirming && (
@@ -454,12 +568,13 @@ export default function AnalyticsPage({ user }: { user: User }) {
               <RotateCcw size={25} />
             </span>
             <h2 id="rush-hour-dialog-title">重置早高峰演示场景？</h2>
-            <p>该操作会恢复答辩所需的排队、过敏、号源和库存状态，并保留已有业务记录。</p>
+            <p>
+              该操作会恢复科室队列、3 号排班余量和布洛芬库存，并保留已有业务记录与患者档案。
+            </p>
             <div className="ana-dialog-scenarios">
               <span>CT 室 18 人</span>
               <span>B 超 12 人</span>
               <span>心电图 1 人</span>
-              <span>赵测试青霉素过敏</span>
               <span>3 号排班余 1 号</span>
               <span>布洛芬仅 3 盒</span>
             </div>
