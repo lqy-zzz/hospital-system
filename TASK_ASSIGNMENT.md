@@ -2,7 +2,7 @@
 
 - **负责模块**　科室资源、医生排班、并发挂号、取号与退号
 - **专用分支**　`feat/xiongshuang-resource-reg`
-- **版本**　v2.0 · 基于 `main` 的 `32495a9`，已完成事项为团队共享成果。
+- **版本**　v2.1 · 基于 `main` 最新定稿方案与 `API_CONTRACT.md` v1.1，已完成事项为团队共享成果。
 - **开工命令**　先确认工作区干净，再同步自己的远端分支。
   ```bash
   git fetch origin
@@ -11,6 +11,8 @@
   ```
 
 ---
+
+> **必读定稿文档（开工前核对）**：`docs/deliverables/00_SmartHIS系统流程与设计定稿方案.docx`（5 分钟全局定稿）、`docs/API_CONTRACT.md`（v1.1 含第 7 节跨模块联调约定）、`docs/REQUIREMENT_RESEARCH_GUIDE.md`（5 角色闭环与异常兜底手册）。
 
 ## 1 已完成事项与接口
 - `GET /api/v1/departments` 与 `POST /api/v1/departments` 已支持科室查询和维护。`GET /api/v1/schedules` 与 `POST /api/v1/schedules` 支持按日期、科室查询和创建排班。
@@ -52,3 +54,9 @@
 - **彩排分工**　用 1 号排班演示挂号并交接收费窗口，另用 3 号排班验证余号不足。
 - **提交前验证**　分别从仓库根目录执行 `cd backend && .\mvnw.cmd test` 和 `cd frontend && npm run build`。两项均通过后，在 PR 中附上结果及成功与异常场景的脱敏截图。
 - **合并规则**　仅通过 PR 合入 `main`。业务提交与任务卡分开。若 PR 包含专属卡差异，交组长单独集成业务提交，保留本分支两份卡。
+
+## 7 接口 v1.1 与异常兜底自检点（v2.1 增补）
+
+- **退号幂等与旧账单作废**：未付退号后原 `REG/UNPAID` 账单立即移出待缴列表且不可支付；已付退号后账单置 `REFUNDED`；连续重复退号绝不二次回补号源。
+- **`409` 并发冲突处理**：`POST /api/v1/registrations` 返回 `409`（余号为 0 或乐观锁版本冲突）时，前端自动刷新排班余号供用户重选，严禁自动重放写请求。
+- **患者挂号前置校验**：确保患者端仅使用 `auth/me.patientId` 挂号，且挂号后同步引导至待缴费页面（未付挂号不会进入医生队列）。
