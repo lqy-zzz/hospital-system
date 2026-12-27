@@ -5,7 +5,7 @@
 
 ---
 
-## 1. 最新技术栈
+## 1 最新技术栈
 
 | 层级 | 技术选型 |
 | :--- | :--- |
@@ -17,7 +17,7 @@
 
 ---
 
-## 2. 6 天冲刺里程碑
+## 2 6 天冲刺里程碑
 
 | 日期 | 阶段目标 | 核心产出 |
 | :--- | :--- | :--- |
@@ -29,7 +29,7 @@
 
 ---
 
-## 3. 团队分工与专用分支
+## 3 团队分工与专用分支
 
 | 成员 | 角色 | 分支名称 | 核心负责模块 |
 | :--- | :--- | :--- | :--- |
@@ -44,7 +44,7 @@
 
 ---
 
-## 4. 协作铁律（5 条防炸仓规则）
+## 4 协作铁律（5 条防炸仓规则）
 
 1. **严禁直接往 `main` 提交代码**：所有人必须只在自己的 `feat/*` 分支工作，通过 Pull Request（PR）合并。
 2. **严禁跨模块改他人文件**：只改自己 `TASK_ASSIGNMENT.md` 允许清单里的文件；如需改公共文件（`schema.sql` / `Result.java` / `pom.xml` / `App.tsx` 路由），在群里 @组长 统一改完再同步。
@@ -54,7 +54,7 @@
 
 ---
 
-## 5. 组长邀请 5 位队友共享仓库步骤
+## 5 组长邀请 5 位队友共享仓库步骤
 
 1. 打开 GitHub 仓库 → 点击上方 **`Settings`** → 左侧 **`Collaborators`**；
 2. 点击绿色按钮 **`Add people`** → 依次输入 5 位队友的 GitHub 用户名或注册邮箱发送邀请；
@@ -68,10 +68,11 @@
 
 ---
 
-## 6. 核心文档索引
+## 6 核心文档索引
 
 - 工程总宪法与 Codex 规则：[AGENTS.md](./AGENTS.md)
 - 数据库建表 SQL：[docs/schema.sql](./docs/schema.sql)
 - 早高峰演示种子数据：[docs/seed_demo.sql](./docs/seed_demo.sql)
 - 统一接口契约：[docs/API_CONTRACT.md](./docs/API_CONTRACT.md)
 - Codex 主控启动提示词：[docs/CODEX_MASTER_PROMPT.md](./docs/CODEX_MASTER_PROMPT.md)
+- 八大实训文档交付体系（含规范 Word 版与高清工程图）：[docs/deliverables/README.md](./docs/deliverables/README.md)
