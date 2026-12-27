@@ -70,6 +70,7 @@
 
 ## 6 核心文档索引
 
+- [本地启动指南](./docs/QUICKSTART.md) · [门诊骨架与核心引擎验收记录](./docs/verification/README.md)
 - 工程总宪法与 Codex 规则：[AGENTS.md](./AGENTS.md)
 - 数据库建表 SQL：[docs/schema.sql](./docs/schema.sql)
 - 早高峰演示种子数据：[docs/seed_demo.sql](./docs/seed_demo.sql)

@@ -12,33 +12,33 @@
 
 ## 2 八大实训交付文档清单
 
-| 序号 | 文档名称 | 当前状态 | 文件路径 |
+| 序号 | 文档名称 | 当前状态 | Word 文档 |
 | :---: | :--- | :--- | :--- |
-| 01 | 项目立项书 | 已完成 | `01_项目立项书.docx` |
-| 02 | 需求规格说明书（SRS） | 已完成 | `02_需求规格说明书_SRS.docx` |
-| 03 | 用例图与业务流程图说明书（含 4 幅高清图） | 已完成 | `03_用例图与业务流程图说明书.docx` |
-| 04 | 系统概要设计说明书（含架构图与 13 表 E-R 图） | 已完成 | `04_系统概要设计说明书.docx` |
-| 05 | 系统详细设计说明书（含核心算法伪代码与 SQL） | 已完成 | `05_系统详细设计说明书.docx` |
-| 06 | 测试计划与测试用例说明书（实测结果待 Day 5 回填） | 已完成（基线版） | `06_测试计划与测试用例说明书.docx` |
+| 01 | 项目立项书 | 已完成 | [立项书](01_项目立项书.docx) |
+| 02 | 需求规格说明书（SRS） | 已完成 | [需求规格](02_需求规格说明书_SRS.docx) |
+| 03 | 用例图与业务流程图说明书（含 4 幅高清图） | 已完成 | [用例与流程](03_用例图与业务流程图说明书.docx) |
+| 04 | 系统概要设计说明书（含架构图与 E-R 图） | 已完成 | [概要设计](04_系统概要设计说明书.docx) |
+| 05 | 系统详细设计说明书（含核心算法伪代码与 SQL） | 已完成 | [详细设计](05_系统详细设计说明书.docx) |
+| 06 | 测试计划与测试用例说明书 | 基线版，另附[本次验收记录](../verification/README.md) | [测试计划](06_测试计划与测试用例说明书.docx) |
 | 07 | 部署运维手册 | 待代码跑通后编写（Day 5–6） | 预留 |
 | 08 | 答辩材料（PPT 与 3 分钟演示剧本） | 待系统联调截图后编写（Day 6） | 预留 |
 
 ## 3 仓库配套技术文档（已同步转换为统一 Word 格式）
 
-| 序号 | 对应源文件 | Word 规范版路径 |
+| 序号 | 对应源文件 | Word 规范版 |
 | :---: | :--- | :--- |
-| 配套 01 | `README.md` | `配套技术文档/配套01_项目总览与协作指南.docx` |
-| 配套 02 | `AGENTS.md` | `配套技术文档/配套02_工程规范与多Agent协作宪法_AGENTS.docx` |
-| 配套 03 | `docs/API_CONTRACT.md` | `配套技术文档/配套03_统一接口契约_API_CONTRACT.docx` |
-| 配套 04 | `docs/CODEX_MASTER_PROMPT.md` | `配套技术文档/配套04_Codex主控启动提示词.docx` |
+| 配套 01 | [README.md](../../README.md) | [项目总览与协作指南](配套技术文档/配套01_项目总览与协作指南.docx) |
+| 配套 02 | [AGENTS.md](../../AGENTS.md) | [工程规范与多 Agent 协作宪法](配套技术文档/配套02_工程规范与多Agent协作宪法_AGENTS.docx) |
+| 配套 03 | [API_CONTRACT.md](../API_CONTRACT.md) | [统一接口契约](配套技术文档/配套03_统一接口契约_API_CONTRACT.docx) |
+| 配套 04 | [CODEX_MASTER_PROMPT.md](../CODEX_MASTER_PROMPT.md) | [Codex 主控启动提示词](配套技术文档/配套04_Codex主控启动提示词.docx) |
+| 配套 05 | [QUICKSTART.md](../QUICKSTART.md) | [快速启动指南](配套技术文档/配套05_快速启动指南_QUICKSTART.docx) |
+| 组长任务卡 | [TASK_ASSIGNMENT.md](../../TASK_ASSIGNMENT.md) | [核心引擎与联调任务卡](../../TASK_ASSIGNMENT.docx) |
 
 ## 4 工程图目录说明
 
-所有高清中文工程图均存放于 `diagrams/` 子目录，并已嵌入 `03`、`04` 两份 Word 文档中：
+| 说明书 | 工程图原图 |
+| --- | --- |
+| 03 用例与流程 | [系统总用例](diagrams/01_use_case_diagram.png) · [门诊全闭环泳道](diagrams/02_outpatient_swimlane.png) · [DAG 调度](diagrams/03_dag_scheduling_flow.png) · [前置审方](diagrams/04_prescription_audit_flow.png) |
+| 04 概要设计 | [系统分层架构](diagrams/05_system_architecture.png) · [数据库 E-R 图](diagrams/06_er_diagram.png) |
 
-- `01_use_case_diagram.png`：系统总用例图
-- `02_outpatient_swimlane.png`：门诊全闭环泳道流程图
-- `03_dag_scheduling_flow.png`：多项检查 DAG 智能调度流程图
-- `04_prescription_audit_flow.png`：前置合理用药审方规则引擎流程图
-- `05_system_architecture.png`：SmartHIS 系统总体分层架构图
-- `06_er_diagram.png`：核心数据库 13 表 E-R 实体关系图
+数据库表名和字段以 [schema.sql](../schema.sql) 为准。脚本按 13 组业务对象组织，处方和检查申请各对应两张表，共 15 张物理表。
