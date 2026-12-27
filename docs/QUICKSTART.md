@@ -2,7 +2,7 @@
 
 五位队友都可以使用下面的命令。先确认当前分支包含 `backend/pom.xml` 和 `frontend/package-lock.json`。需要 Java 21 和自带 npm 的 Node.js 22 或 24。首次运行需要联网下载依赖。
 
-## 用 H2 启动
+## 1 用 H2 启动
 
 在仓库根目录使用 PowerShell 7。第一行在终端 A 持续运行，第二、三行在终端 B 依次执行。
 
@@ -26,7 +26,7 @@ npm run dev
 
 登录、检查调度、处方审方可直接在网页操作。队友业务页面标有任务分支及任务卡，接口可先用 Swagger 联调。完整端到端请求示例见 [WorkflowTest](../backend/src/test/java/com/smarthis/WorkflowTest.java)。
 
-## 复现核心演示
+## 2 复现核心演示
 
 - 管理员登录后查看四项检查。将心电图室排队人数从 1 调到 50 再生成路线，观察第一站变化。模拟人数以科室 ID 为键，只影响本次请求。需要修改共享队列时，授权角色可调用 `POST /api/v1/scheduling/simulate-queue`，请求体为 `{"deptId":6,"currentQueueCount":50}`。
 - 传统顺序按输入列表估算，可能不满足医学约束。智能路线只考虑已选项目之间的依赖。第一站步行时间记为 0，其后按楼层差和分区差计算。排队人数按初始快照估算，假设没有新患者插队。检查开始时间取步行与准备完成时刻、前置间隔到期时刻、队列消化完毕时刻三者最大值。
@@ -34,11 +34,11 @@ npm run dev
 - 在处方审方页切换五个场景并点击“开始预检”。预检只查询数据。医生提交处方时会重新审方，阻断时返回 HTTP 422 和命中详情，保留拦截记录且不生成收费单。规则与建议均来自虚构的教学数据。
 - 管理员的 `POST /api/v1/demo/reset-rush-hour` 恢复 8 个科室的排队人数、排班 3 的最后一个号和布洛芬 3 盒库存，保留业务流水。需要全新演示场景时重启 H2。
 
-## 使用 MySQL 开发
+## 3 使用 MySQL 开发
 
 默认 `dev` 连接本机 MySQL 的 `smarthis` 库。准备专用空库，按顺序导入 `docs/schema.sql` 和 `docs/seed_demo.sql`。**结构脚本包含 DROP TABLE，切勿导入有业务数据的库。** 通过当前终端的 `DB_URL`、`DB_USER`、`DB_PASSWORD` 环境变量覆盖数据库连接参数。进入 backend 执行 `.\mvnw.cmd spring-boot:run`。dev 不自动执行建表脚本，启动时仅补齐演示账号和替换占位哈希。
 
-## 验收
+## 4 验收
 
 在两个位于仓库根目录的终端分别执行。
 
