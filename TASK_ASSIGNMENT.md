@@ -1,48 +1,54 @@
 # 专属任务卡 · 熊梽巍（`feat/xiongzhiwei-doctor-station`）
 
-- **负责模块**：医生打卡与余号状态、待诊队列叫号、电子病历、开具电子处方（联动审方引擎）与检查申请单（联动 DAG 智能调度）
-- **专用分支**：`feat/xiongzhiwei-doctor-station`（**严禁直接往 `main` 提交！**）
-- **开工命令**：
+- **负责模块**　医生打卡、接诊队列、电子病历、处方审方与检查申请
+- **专用分支**　`feat/xiongzhiwei-doctor-station`
+- **版本**　v2.0 · 基于 `main` 的 `32495a9`，已完成事项为团队共享成果。
+- **开工命令**　先确认工作区干净，再同步自己的远端分支。
   ```bash
-  git checkout feat/xiongzhiwei-doctor-station
-  git pull origin main
+  git fetch origin
+  git switch feat/xiongzhiwei-doctor-station
+  git merge --ff-only origin/feat/xiongzhiwei-doctor-station
   ```
 
 ---
 
-## 1 你需要完成的功能与接口（详见 `docs/API_CONTRACT.md`）
-- **后端 API**：
-  - `POST /api/v1/doctor/duty-status`（医生 `ON_DUTY / PAUSED / OFF_DUTY` 打卡）
-  - `GET /api/v1/doctor/summary`（今日已接诊、待诊人数、当前排班剩余号源）
-  - `GET /api/v1/doctor/queue`（我的待接诊队列，显式带上患者 `allergyTags` 红标）
-  - `POST /api/v1/doctor/registrations/{regId}/call`（叫号 -> `IN_CONSULT`）
-  - `POST /api/v1/doctor/records`（保存/更新电子病历）
-  - `POST /api/v1/doctor/prescriptions`（**开处方前必须调用组长的 `audit` 前置审方服务！命中 `BLOCK` 阻断返回 `422` 及明细；放行或仅 `WARN` 时保存处方并生成 `UNPAID` 的 `RX` 账单**）
-  - `POST /api/v1/doctor/exam-orders`（**开多项检查单时必须调用 `scheduling` DAG 调度服务，存入最优路线 `exam_schedule_plan` 及 `naiveMinutes/optimizedMinutes/savedMinutes`，并生成 `EXAM` 账单**）
-  - `POST /api/v1/doctor/registrations/{regId}/finish`（完成接诊 -> `COMPLETED`）
-- **前端页面**：
-  - `frontend/src/pages/doctor/`（医生工作站：顶部打卡开关与余号徽章、左侧待诊队列、中间病历表单、右侧「开处方（带红色审方拦截弹窗！）」与「开多项检查（即刻预览省时路线）」Tab）。
-- **涉及数据表**：`sys_user.on_duty_status`、`registration`、`medical_record`、`prescription`、`prescription_item`、`exam_order`、`exam_schedule_plan`、`billing_record`。
+## 1 已完成事项与接口
+- `POST /api/v1/doctor/duty-status` 支持在岗、暂停、离岗。`GET /api/v1/doctor/summary` 和 `GET /api/v1/doctor/queue` 返回今日汇总与已付挂号费的待诊队列。
+- `POST /api/v1/doctor/registrations/{regId}/call` 叫号后进入 `IN_CONSULT`。`POST /api/v1/doctor/records` 保存或更新病历。`POST /api/v1/doctor/registrations/{regId}/finish` 完诊。
+- `POST /api/v1/doctor/prescriptions` 已强制审方，阻断记录保留且不计费。`POST /api/v1/doctor/exam-orders` 调用 DAG 引擎，存储检查单、路线明细及耗时，生成待缴账单。
+- **涉及数据表**　`sys_user.on_duty_status`、`registration`、`medical_record`、`prescription`、`prescription_item`、`exam_order`、`exam_schedule_plan`、`billing_record`。
 
-## 2 严格边界（防炸仓红线）
-- **✅ 只允许修改以下路径**：
+## 2 待开发任务
+- 现有队列只返回挂号对象。增加医生模块响应对象，批量关联患者姓名和 `allergyTags`。实现打卡、过敏红标、叫号、病历编辑和完诊。余号标注为今日开放排班余号。
+- 完成处方与多项检查页签。正式开方遇 `422` 时用 `ApiError.data` 展示红色弹窗、原因和建议。`WARN` 已保存，提示复核，避免再次提交。
+- 检查申请返回订单。用 `GET /api/v1/scheduling/exam-orders/{orderId}` 读取已存路线，结合订单显示传统耗时、推荐耗时和节省分钟数。
+
+## 3 联调依赖
+- **熊爽、龚宇瀚**　核对挂号费支付前后队列。处方和检查分别生成 `RX` 与 `EXAM` 待付账单，交收费窗口处理。
+- **付罗清、李青原**　确认档案过敏标签、队列字段、审方明细和路线结构。只调用公共引擎，接口调整交组长协调。
+
+## 4 允许修改范围
+- **仅允许修改下列路径**
   - `backend/src/main/java/com/smarthis/module/doctor/**`
   - `frontend/src/pages/doctor/**`
-- **❌ 严禁修改**：`module/audit/` 与 `module/scheduling/` 核心算法（直接注入 Service 调用即可）、`docs/schema.sql`、`AGENTS.md`、`pom.xml`、`package.json`、`common/`。
+- **禁止越界**　不得修改其他模块、`common/`、共享 API、`AGENTS.md`、`docs/schema.sql`、`docs/API_CONTRACT.md`、`backend/pom.xml` 或 `frontend/package.json`。公共变更与跨模块测试交李青原。
 
-## 3 直接复制喂给任意 AI（豆包/DeepSeek/ChatGPT/Cursor/Codex）的提示词
+## 5 AI 开发提示词
 ```text
-你正在协助我完成 Java 医院系统（SmartHIS）的【医生工作站】模块。
-请先阅读仓库根目录的 AGENTS.md、docs/schema.sql、docs/API_CONTRACT.md 第 3 节，以及 module/audit 和 module/scheduling 的对外 Service 接口。
-严格约束：
-1. 技术栈为 Java 21 + Spring Boot 4 + MyBatis-Plus 3.5.18+（spring-boot4-starter）+ React 19 + TypeScript + Tailwind v4。
-2. 只允许创建/修改 backend/src/main/java/com/smarthis/module/doctor/** 和 frontend/src/pages/doctor/**，严禁改动其他模块目录或 schema.sql。
-3. 开具电子处方必须先调用前置审方 Service；若返回 BLOCK（如青霉素过敏、华法林+阿司匹林），必须阻断提交并返回 HTTP/Result code=422 及规则原因明细，前端弹出醒目红色拦截弹窗展示调整建议！
-4. 开具多项检查单必须调用 DAG 智能调度 Service，将排程结果写入 exam_order 与 exam_schedule_plan，并自动生成 UNPAID 账单。
-5. 完成后提醒我运行 .\mvnw.cmd test 和 npm run build 自检。
+协助熊梽巍在 feat/xiongzhiwei-doctor-station 完成 SmartHIS 增量开发。
+先完整阅读 AGENTS.md、docs/schema.sql、docs/API_CONTRACT.md 第 3 节与本卡。
+只改本卡列出的路径，沿用既有技术栈和 Result<T>，不重建已实现接口。
+在医生模块补姓名与过敏标签，接通医生工作站。区分审方预检与正式提交，核对阻断无账单、预警不重提和四项检查的已存路线。
+执行本卡两条验证命令，失败时定位修复并重跑，不得跳过测试。
 ```
 
-## 4 验收标准与 6 天节点
-- **Day 2 晚（12-28 22:00）**：医生打卡、叫号、写病历后端接口跑通，发截图。
-- **Day 3 晚（12-29 22:00）**：开处方触发青霉素过敏红牌 `422` 弹窗 + 开 4 项检查生成智能路线单跑通，发截图并提 PR。
-- **Day 5（12-31）**：答辩主链路联调（给赵测试开阿莫西林被阻断 → 换阿奇霉素通过 → 同开 4 项检查算出省时路线）。
+## 6 验收标准与 6 天节点
+- 未付挂号费或医生未在岗时叫号返回 `409`。付费且在岗后可接诊、更新病历和完诊。重复完诊返回 `409`。
+- 在实训种子数据中，赵测试的过敏示例触发 `422` 且无处方费。另测放行和预警，分别核对每张处方仅一笔账单。四项检查只生成一张检查单，路线可回查，完诊后档案可见。
+- **Day 1（12 月 27 日）**　确认现有代码、接口字段和交接人。
+- **Day 2（12 月 28 日 22:00 前）**　完成队列、打卡、叫号与病历，核对付款前后可见性。
+- **Day 3（12 月 29 日 22:00 前）**　交付正式审方弹窗、四项路线和完诊，附账单与历史证据。
+- **Day 4–6（12 月 30 日至 1 月 2 日）**　30 日在独立 MySQL 演示库联调，31 日冻结功能、修复阻断问题，1 月 1–2 日完成三分钟彩排与交付。
+- **彩排分工**　演示赵测试的过敏阻断、换用可通过的演示处方和四项检查，交接收费窗口。
+- **提交前验证**　分别从仓库根目录执行 `cd backend && .\mvnw.cmd test` 和 `cd frontend && npm run build`。两项均通过后，在 PR 中附上结果及成功与异常场景的脱敏截图。
+- **合并规则**　仅通过 PR 合入 `main`。业务提交与任务卡分开。若 PR 包含专属卡差异，交组长单独集成业务提交，保留本分支两份卡。
