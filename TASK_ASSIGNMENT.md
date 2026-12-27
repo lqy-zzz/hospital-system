@@ -10,7 +10,7 @@
 
 ---
 
-## 1. 你需要完成的功能与接口（详见 `docs/API_CONTRACT.md`）
+## 1 你需要完成的功能与接口（详见 `docs/API_CONTRACT.md`）
 - **后端 API**：
   - `POST /api/v1/doctor/duty-status`（医生 `ON_DUTY / PAUSED / OFF_DUTY` 打卡）
   - `GET /api/v1/doctor/summary`（今日已接诊、待诊人数、当前排班剩余号源）
@@ -24,13 +24,13 @@
   - `frontend/src/pages/doctor/`（医生工作站：顶部打卡开关与余号徽章、左侧待诊队列、中间病历表单、右侧「开处方（带红色审方拦截弹窗！）」与「开多项检查（即刻预览省时路线）」Tab）。
 - **涉及数据表**：`sys_user.on_duty_status`、`registration`、`medical_record`、`prescription`、`prescription_item`、`exam_order`、`exam_schedule_plan`、`billing_record`。
 
-## 2. 严格边界（防炸仓红线）
+## 2 严格边界（防炸仓红线）
 - **✅ 只允许修改以下路径**：
   - `backend/src/main/java/com/smarthis/module/doctor/**`
   - `frontend/src/pages/doctor/**`
 - **❌ 严禁修改**：`module/audit/` 与 `module/scheduling/` 核心算法（直接注入 Service 调用即可）、`docs/schema.sql`、`AGENTS.md`、`pom.xml`、`package.json`、`common/`。
 
-## 3. 直接复制喂给任意 AI（豆包/DeepSeek/ChatGPT/Cursor/Codex）的提示词
+## 3 直接复制喂给任意 AI（豆包/DeepSeek/ChatGPT/Cursor/Codex）的提示词
 ```text
 你正在协助我完成 Java 医院系统（SmartHIS）的【医生工作站】模块。
 请先阅读仓库根目录的 AGENTS.md、docs/schema.sql、docs/API_CONTRACT.md 第 3 节，以及 module/audit 和 module/scheduling 的对外 Service 接口。
@@ -42,7 +42,7 @@
 5. 完成后提醒我运行 .\mvnw.cmd test 和 npm run build 自检。
 ```
 
-## 4. 验收标准与 6 天节点
+## 4 验收标准与 6 天节点
 - **Day 2 晚（12-28 22:00）**：医生打卡、叫号、写病历后端接口跑通，发截图。
 - **Day 3 晚（12-29 22:00）**：开处方触发青霉素过敏红牌 `422` 弹窗 + 开 4 项检查生成智能路线单跑通，发截图并提 PR。
 - **Day 5（12-31）**：答辩主链路联调（给赵测试开阿莫西林被阻断 → 换阿奇霉素通过 → 同开 4 项检查算出省时路线）。
