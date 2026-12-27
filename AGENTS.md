@@ -4,7 +4,7 @@
 
 ---
 
-## 1. 项目边界与核心目标（6 天冲刺，绝不蔓延）
+## 1 项目边界与核心目标（6 天冲刺，绝不蔓延）
 
 - **本地工作目录**：`C:\Users\LQY\Documents\ChatGPT\医院系统`
 - **GitHub 远端仓库**：`https://github.com/lqy-zzz/hospital-system.git`
@@ -18,9 +18,9 @@
 
 ---
 
-## 2. 锁定技术栈（2026 最新稳定 Java 栈）
+## 2 锁定技术栈（2026 最新稳定 Java 栈）
 
-### 后端 (`/backend`)
+### 2.1 后端 (`/backend`)
 - **JDK**：**Java 21 LTS**（开启 Virtual Threads：`spring.threads.virtual.enabled=true`；DTO 统一优先使用 Java `record`）
 - **核心框架**：**Spring Boot 4.x**（稳定版，基于 Spring Framework 7 / Jakarta EE 11；如本地仓库拉取受阻，须在汇报中明确说明版本选择理由，不得静默降级为 Spring Boot 2.x）
 - **ORM**：**MyBatis-Plus 3.5.18+**，**必须**使用 Spring Boot 4 专用启动器：`com.baomidou:mybatis-plus-spring-boot4-starter`（严禁混用 `mybatis-plus-boot-starter` 或 `mybatis-plus-spring-boot3-starter`）
@@ -30,14 +30,14 @@
 - **测试**：JUnit 5 + Spring Boot Test + Mockito（核心并发测试使用 `ExecutorService` + `CountDownLatch`）
 - **构建**：必须包含 **Maven Wrapper**（`mvnw`, `mvnw.cmd`, `.mvn/wrapper/maven-wrapper.properties`），确保队友无全局 Maven 也可直接构建运行
 
-### 前端 (`/frontend`)
+### 2.2 前端 (`/frontend`)
 - **核心**：**React 19 + TypeScript 5 + Vite 6 + Tailwind CSS v4**
 - **图标与图表**：`lucide-react` + `echarts`（或 `echarts-for-react`）
 - **设计风格**：**洁净浅色临床风（Light Clinical Dashboard）** — `#F8FAFC` 背景、纯白卡片 + `#E2E8F0` 细边框、医疗蓝 `#0284C7` 主色、成功绿 `#10B981`、预警橙 `#F59E0B`、过敏/阻断红 `#EF4444`；严禁花哨赛博霓虹暗黑风。
 
 ---
 
-## 3. Monorepo 目录结构与 6 人严格归属矩阵
+## 3 Monorepo 目录结构与 6 人严格归属矩阵
 
 ```text
 医院系统/
@@ -79,7 +79,7 @@
 
 ---
 
-## 4. 统一编码与接口硬规范
+## 4 统一编码与接口硬规范
 
 1. **统一响应结构**（严禁各自发明返回格式）：
    ```json
@@ -96,9 +96,9 @@
 
 ---
 
-## 5. Git 分支与验证命令
+## 5 Git 分支与验证命令
 
-### 分支命名
+### 5.1 分支命名
 - 主干：`main`（受保护思想：仅通过 PR 合并，禁止直接 push）
 - 6 条功能分支：
   - `feat/lqy-core-engine`（李青原）
@@ -108,7 +108,7 @@
   - `feat/gongyuhan-billing-pharmacy`（龚宇瀚）
   - `feat/zhangyang-analytics-demo`（张扬）
 
-### 强制验证命令（AI 完成任务前必须自行执行并贴出结果）
+### 5.2 强制验证命令（AI 完成任务前必须自行执行并贴出结果）
 ```bash
 # 后端编译与全部单元测试（Windows PowerShell）
 cd backend && .\mvnw.cmd test
