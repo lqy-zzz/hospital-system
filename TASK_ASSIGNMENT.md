@@ -1,51 +1,56 @@
 # 专属任务卡 · 张扬（`feat/zhangyang-analytics-demo`）
 
-- **负责模块**：运营决策可视化看板（ECharts）+ 科室拥堵预测 + **一键重置“早高峰答辩剧场”** + 端到端演示验收
-- **专用分支**：`feat/zhangyang-analytics-demo`（**严禁直接往 `main` 提交！**）
-- **开工命令**：
+- **负责模块**　运营决策看板、拥堵预测、早高峰演示重置与全流程走查
+- **专用分支**　`feat/zhangyang-analytics-demo`
+- **版本**　v2.0 · 基于 `main` 的 `32495a9`，已完成事项为团队共享成果。
+- **开工命令**　先确认工作区干净，再同步自己的远端分支。
   ```bash
-  git checkout feat/zhangyang-analytics-demo
-  git pull origin main
+  git fetch origin
+  git switch feat/zhangyang-analytics-demo
+  git merge --ff-only origin/feat/zhangyang-analytics-demo
   ```
 
 ---
 
-## 1 范围说明（先读这一段）
-感谢你在讨论中提出了很多有远见的想法（审方、看板、物联网、区块链、医保等）。因为本次实训只有 **6 天**，组长已做精准收口：**一期坚决砍掉住院/后勤/转诊/物联网/区块链/医保，只留最有含金量的两个落地模块**：① **运营决策看板与拥堵预测**（由你主导打磨到全场最惊艳！）；② 前置审方已交由组长做成真规则引擎。你的大方向愿景会在答辩 PPT 的“二期扩展架构图”中完整体现。
+## 1 范围说明
+- 一期聚焦门诊运营、演示数据及全流程验收。审方与调度核心由李青原维护，张扬只读取已约定的数据。
 
-## 2 你需要完成的功能与接口（详见 `docs/API_CONTRACT.md`）
-- **后端 API**：
-  - `GET /api/v1/analytics/overview`（今日挂号量、今日实收、审方阻断/预警次数、智能调度累计/平均省时分钟数、低库存药品预警数）
-  - `GET /api/v1/analytics/dept-congestion`（各科室实时排队人数、平均耗时、负荷率与拥堵等级 `LOW / MEDIUM / HIGH`，以及简单移动平均/峰谷系数拥堵预测）
-  - `GET /api/v1/analytics/daily-revenue`（近 7 日按 `REG / RX / EXAM` 分类的营收趋势数据）
-  - `POST /api/v1/demo/reset-rush-hour`（管理员权限：一键恢复早高峰演示场景——CT 室排 18 人、B 超 12 人、心电图 1 人、赵测试青霉素过敏、3 号排班余 1 号、布洛芬仅剩 3 盒）
-- **前端页面**：
-  - `frontend/src/pages/analytics/`（运营决策大屏，洁净浅色临床风）：
-    - 顶部 5 张 KPI 指标卡（含“平均省时 XX 分钟”“成功拦截危险处方 X 次”高亮卡）；
-    - ECharts 图表 1：各科室实时拥堵与未来 2 小时预测柱状/热力图；
-    - ECharts 图表 2：近 7 日门诊/处方/检查营收堆叠趋势图；
-    - 右上角安全按钮：`一键重置早高峰演示场景`（带二次确认弹窗）。
-- **额外核心交付（加分极大）**：在 `frontend/src/pages/analytics/` 或 PR 附带 **3 分钟答辩演示剧本** + **二期扩展口说明（住院/物联网/医保预留接口设计）**，并负责 Day 5 端到端走查。
+## 2 已完成事项与接口
+- `GET /api/v1/analytics/overview` 已聚合当日挂号量、实收、正式审方阻断数、平均省时和低库存数。`GET /api/v1/analytics/dept-congestion` 按当前排队时长计算负荷和等级。
+- `GET /api/v1/analytics/daily-revenue` 已按日期和业务类型汇总近七日实收。当前负荷分级尚不能反映未来两小时的走势。
+- `POST /api/v1/demo/reset-rush-hour` 仅限管理员，恢复科室队列、3 号排班余量和布洛芬库存。保留业务记录，不恢复过敏标签或排班日期。
 
-## 3 严格边界（防炸仓红线）
-- **✅ 只允许修改以下路径**：
+## 3 待开发任务
+- 完成五张指标卡、科室拥堵热力图、分时排队趋势和七日分项营收图。按日期和 `REG / RX / EXAM` 补零，医生不请求管理员专属营收趋势。补充正式预警数与累计省时。
+- 基于真实数据展示未来两小时预测，注明时间窗、方法和假设。样本不足时明确提示，不把当前负荷标为预测。新增字段或数据来源先交组长评审。
+- 重置前二次确认并说明保留项，完成后刷新看板。准备三分钟走查脚本、脱敏截图与备播视频。二期扩展仅写说明，不实现住院、硬件或真实医保功能。
+
+## 4 联调依赖
+- **龚宇瀚、熊梽巍、李青原**　以正式处方核对阻断和预警，独立预检不计入。确认检查统计是否包含待付单，核对实收、低库存及写入后的队列。
+- **付罗清、熊爽**　彩排前确认演示过敏标签和当日排班。需恢复演示标签时由付罗清与组长确定限演示环境的方案，不覆盖真实档案。
+
+## 5 允许修改范围
+- **仅允许修改下列路径**
   - `backend/src/main/java/com/smarthis/module/analytics/**`
   - `frontend/src/pages/analytics/**`
-- **❌ 严禁修改**：`docs/schema.sql`、`AGENTS.md`、`backend/pom.xml`、`frontend/package.json`、`common/` 以及其他队友模块目录。
+- **禁止越界**　不得修改其他模块、`common/`、共享 API、`AGENTS.md`、`docs/schema.sql`、`docs/API_CONTRACT.md`、`backend/pom.xml` 或 `frontend/package.json`。公共变更与跨模块测试交李青原。
 
-## 4 直接复制喂给任意 AI（豆包/DeepSeek/ChatGPT/Cursor/Codex）的提示词
+## 6 AI 开发提示词
 ```text
-你正在协助我完成 Java 医院系统（SmartHIS）的【运营决策看板与早高峰演示控制台】模块。
-请先阅读仓库根目录的 AGENTS.md、docs/schema.sql、docs/seed_demo.sql 和 docs/API_CONTRACT.md 第 6 节。
-严格约束：
-1. 技术栈为 Java 21 + Spring Boot 4 + MyBatis-Plus 3.5.18+（spring-boot4-starter）+ React 19 + TypeScript + Tailwind v4 + ECharts。
-2. 只允许创建/修改 backend/src/main/java/com/smarthis/module/analytics/** 和 frontend/src/pages/analytics/**，严禁修改其他文件或自造表字段。
-3. 请采用洁净浅色临床风设计（#F8FAFC 背景、纯白卡片、#0284C7 医疗蓝、橙/红拥堵警示），不要使用花哨暗黑霓虹风。
-4. 禁止硬编码假静态数字：overview、dept-congestion、daily-revenue 必须真实查询数据库聚合（若历史日期数据少，可在 reset-rush-hour 里合理生成近 7 日脱敏演示账单）。
-5. 完成后提醒我运行 .\mvnw.cmd test 和 npm run build 自检。
+协助张扬在 feat/zhangyang-analytics-demo 完成 SmartHIS 增量开发。
+先完整阅读 AGENTS.md、docs/schema.sql、docs/API_CONTRACT.md 第 6 节与本卡。
+只改本卡列出的路径，沿用既有技术栈和 Result<T>，不重建已实现接口。
+接入真实聚合接口，完成看板、分时趋势、预测与管理员重置。禁止硬编码指标，区分正式处方与预检，核验连续两轮演示的增量。
+执行本卡两条验证命令，失败时定位修复并重跑，不得跳过测试。
 ```
 
-## 5 验收标准与 6 天节点
-- **Day 2 晚（12-28 22:00）**：3 个统计聚合接口 + `reset-rush-hour` 接口跑通，发截图。
-- **Day 3 晚（12-29 22:00）**：ECharts 运营看板页面完成，群里发大屏截图并提 PR。
-- **Day 5–6（12-31~01-02）**：输出 3 分钟端到端答辩走查清单，确认从挂号到看板数据实时变化无死角。
+## 7 验收标准与 6 天节点
+- 新增一笔实收和一次正式阻断，指标按差额变化。独立预检不增加阻断数。医生看不到管理员收入趋势和重置按钮，非管理员调用重置返回 `403`。
+- 连续重置两次后 CT、B 超、心电图分别排 18、12、1 人，3 号排班余 1 号，布洛芬余 3 盒，历史账单保留。连续走查两轮，逐笔比对增量并记录耗时。
+- **Day 1（12 月 27 日）**　确认现有代码、接口字段和交接人。
+- **Day 2（12 月 28 日 22:00 前）**　交付五项指标与实时拥堵，确认统计口径和角色权限。
+- **Day 3（12 月 29 日 22:00 前）**　交付趋势、预测、重置与三分钟走查初稿，附前后差额。
+- **Day 4–6（12 月 30 日至 1 月 2 日）**　30 日在独立 MySQL 演示库联调，31 日冻结功能、修复阻断问题，1 月 1–2 日完成三分钟彩排与交付。
+- **彩排分工**　主持三分钟走查，记录每轮开始值、期末值和差额，整理备播材料。
+- **提交前验证**　分别从仓库根目录执行 `cd backend && .\mvnw.cmd test` 和 `cd frontend && npm run build`。两项均通过后，在 PR 中附上结果及成功与异常场景的脱敏截图。
+- **合并规则**　仅通过 PR 合入 `main`。业务提交与任务卡分开。若 PR 包含专属卡差异，交组长单独集成业务提交，保留本分支两份卡。
