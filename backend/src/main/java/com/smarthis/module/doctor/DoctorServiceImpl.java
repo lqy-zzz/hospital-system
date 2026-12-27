@@ -1,0 +1,250 @@
+package com.smarthis.module.doctor;
+
+import static com.smarthis.common.BusinessException.*;
+
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.smarthis.common.*;
+import com.smarthis.module.audit.AuditService;
+import com.smarthis.module.billing.BillingRecordMapper;
+import com.smarthis.module.pharmacy.DrugMapper;
+import com.smarthis.module.registration.*;
+import com.smarthis.module.scheduling.*;
+
+import jakarta.validation.constraints.*;
+
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.util.*;
+
+@Service
+public class DoctorServiceImpl implements DoctorService {
+    private final RegistrationMapper regs;
+    private final MedicalRecordMapper notes;
+    private final PrescriptionMapper prescriptions;
+    private final PrescriptionItemMapper lines;
+    private final DrugMapper drugs;
+    private final AuditService audit;
+    private final SchedulingService scheduler;
+    private final ExamOrderMapper orders;
+    private final ExamItemMapper exams;
+    private final ExamSchedulePlanMapper plans;
+    private final BillingRecordMapper bills;
+    private final JdbcClient db;
+
+    public DoctorServiceImpl(
+            RegistrationMapper regs,
+            MedicalRecordMapper notes,
+            PrescriptionMapper prescriptions,
+            PrescriptionItemMapper lines,
+            DrugMapper drugs,
+            AuditService audit,
+            SchedulingService scheduler,
+            ExamOrderMapper orders,
+            ExamItemMapper exams,
+            ExamSchedulePlanMapper plans,
+            BillingRecordMapper bills,
+            JdbcClient db) {
+        this.regs = regs;
+        this.notes = notes;
+        this.prescriptions = prescriptions;
+        this.lines = lines;
+        this.drugs = drugs;
+        this.audit = audit;
+        this.scheduler = scheduler;
+        this.orders = orders;
+        this.exams = exams;
+        this.plans = plans;
+        this.bills = bills;
+        this.db = db;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Duty duty(Duty input) {
+        changed(
+                db.sql("update sys_user set on_duty_status=? where id=?")
+                        .params(input.onDutyStatus(), Actor.id())
+                        .update());
+        return input;
+    }
+
+    @Override
+    public Summary summary() {
+        return new Summary(
+                regs.selectCount(today().eq("status", "COMPLETED")),
+                regs.selectCount(waiting()),
+                db.sql(
+                                "select coalesce(sum(remain_quota),0) from doctor_schedule where"
+                                    + " doctor_id=? and work_date=CURRENT_DATE and status='OPEN'")
+                        .param(Actor.id())
+                        .query(Integer.class)
+                        .single());
+    }
+
+    @Override
+    public List<Registration> queue() {
+        return regs.selectList(waiting().orderByAsc("schedule_id", "queue_number"));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Registration call(long regId) {
+        changed(
+                db.sql(
+                                """
+update registration set status='IN_CONSULT', consult_start=CURRENT_TIMESTAMP
+where id=? and doctor_id=? and status='WAITING'
+and exists(select 1 from billing_record where biz_id=? and biz_type='REG' and status='PAID')
+and exists(select 1 from sys_user where id=? and on_duty_status='ON_DUTY')
+and schedule_id in (select id from doctor_schedule where work_date=CURRENT_DATE)
+""")
+                        .params(regId, Actor.id(), regId, Actor.id())
+                        .update());
+        return regs.selectById(regId);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public MedicalRecord record(Note input) {
+        var reg = current(input.regId());
+        var note = notes.selectOne(new QueryWrapper<MedicalRecord>().eq("reg_id", reg.id));
+        if (note == null) note = new MedicalRecord();
+        note.regId = reg.id;
+        note.patientId = reg.patientId;
+        note.doctorId = reg.doctorId;
+        note.chiefComplaint = input.chiefComplaint();
+        note.presentIllness = input.presentIllness();
+        note.diagnosis = input.diagnosis();
+        note.advice = input.advice();
+        if (note.id == null) notes.insert(note);
+        else changed(notes.updateById(note));
+        return note;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Issued prescribe(Rx input) {
+        var reg = current(input.regId());
+        var report =
+                audit.check(
+                        reg.patientId,
+                        input.items().stream()
+                                .map(i -> new AuditService.Item(i.drugId(), i.qty()))
+                                .toList());
+        var rx = new Prescription();
+        rx.regId = reg.id;
+        rx.patientId = reg.patientId;
+        rx.doctorId = reg.doctorId;
+        rx.rxNo = Actor.number("RX");
+        rx.auditStatus = report.status();
+        rx.auditSummary =
+                String.join(",", report.hits().stream().map(AuditService.Hit::ruleCode).toList());
+        boolean block = "BLOCK".equals(report.status());
+        rx.status = block ? "AUDIT_BLOCKED" : "PENDING_PAY";
+        rx.totalAmount = BigDecimal.ZERO;
+        List<PrescriptionItem> details = new ArrayList<>();
+        for (var item : input.items()) {
+            var drug = found(drugs.selectById(item.drugId()));
+            var line = new PrescriptionItem();
+            line.drugId = drug.id;
+            line.drugName = drug.name;
+            line.unitPrice = drug.price;
+            line.qty = item.qty();
+            line.dosageUsage = item.dosageUsage();
+            line.subtotal = drug.price.multiply(BigDecimal.valueOf(item.qty()));
+            rx.totalAmount = rx.totalAmount.add(line.subtotal);
+            details.add(line);
+        }
+        prescriptions.insert(rx);
+        for (var line : details) {
+            line.prescriptionId = rx.id;
+            lines.insert(line);
+        }
+        if (!block) bills.create(reg, "RX", rx.id, rx.totalAmount);
+        return new Issued(rx, report);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ExamOrder order(Exam input) {
+        var reg = current(input.regId());
+        var plan = scheduler.optimize(input.examCodes(), Map.of());
+        var order = new ExamOrder();
+        order.orderNo = Actor.number("EX");
+        order.patientId = reg.patientId;
+        order.regId = reg.id;
+        order.doctorId = reg.doctorId;
+        order.totalAmount =
+                exams
+                        .selectList(new QueryWrapper<ExamItem>().in("exam_code", input.examCodes()))
+                        .stream()
+                        .map(e -> e.price)
+                        .reduce(BigDecimal.ZERO, BigDecimal::add);
+        order.naiveMinutes = plan.naiveMinutes();
+        order.optimizedMinutes = plan.optimizedMinutes();
+        order.savedMinutes = plan.savedMinutes();
+        order.status = "PENDING_PAY";
+        orders.insert(order);
+        for (var step : plan.steps()) {
+            var row = new ExamSchedulePlan();
+            row.examOrderId = order.id;
+            row.stepOrder = step.stepOrder();
+            row.examCode = step.examCode();
+            row.examName = step.examName();
+            row.deptId = step.deptId();
+            row.floorNo = step.floorNo();
+            row.queueAhead = step.queueAhead();
+            row.walkMinutes = step.walkMinutes();
+            row.waitMinutes = step.waitMinutes();
+            row.serviceMinutes = step.serviceMinutes();
+            row.startOffsetMin = step.startOffsetMin();
+            row.endOffsetMin = step.endOffsetMin();
+            row.reason = step.reason();
+            plans.insert(row);
+        }
+        bills.create(reg, "EXAM", order.id, order.totalAmount);
+        return order;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Registration finish(long regId) {
+        current(regId);
+        changed(
+                db.sql(
+                                "update registration set status='COMPLETED',"
+                                        + " consult_end=CURRENT_TIMESTAMP where id=? and"
+                                        + " status='IN_CONSULT'")
+                        .param(regId)
+                        .update());
+        return regs.selectById(regId);
+    }
+
+    private QueryWrapper<Registration> today() {
+        return new QueryWrapper<Registration>()
+                .eq("doctor_id", Actor.id())
+                .inSql(
+                        "schedule_id",
+                        "select id from doctor_schedule where work_date=CURRENT_DATE");
+    }
+
+    private QueryWrapper<Registration> waiting() {
+        return today().eq("status", "WAITING")
+                .inSql(
+                        "id",
+                        "select biz_id from billing_record where biz_type='REG' and status='PAID'");
+    }
+
+    private Registration current(long id) {
+        var reg =
+                found(
+                        regs.selectOne(
+                                new QueryWrapper<Registration>().eq("id", id).last("FOR UPDATE")));
+        require(reg.doctorId == Actor.id(), 403, "仅限接诊医生");
+        require("IN_CONSULT".equals(reg.status), 409, "请先接诊");
+        return reg;
+    }
+}
