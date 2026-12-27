@@ -1,0 +1,26 @@
+package com.smarthis.module.scheduling;
+
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+
+@TableName("exam_schedule_plan")
+public class ExamSchedulePlan {
+    @TableId(type = IdType.AUTO)
+    public Long id;
+
+    public Long examOrderId;
+    public Integer stepOrder;
+    public String examCode;
+    public String examName;
+    public Long deptId;
+    public Integer floorNo;
+    public Integer queueAhead;
+    public Integer walkMinutes;
+    public Integer waitMinutes;
+    public Integer serviceMinutes;
+    public Integer startOffsetMin;
+    public Integer endOffsetMin;
+    public String reason;
+    public String status;
+}
