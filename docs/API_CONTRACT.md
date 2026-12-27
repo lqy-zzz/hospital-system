@@ -15,7 +15,7 @@
 
 ---
 
-## 1. 认证与患者档案 (`付罗清` · `feat/fuluoqing-auth-patient`)
+## 1 认证与患者档案 (`付罗清` · `feat/fuluoqing-auth-patient`)
 | Method | Path | 说明 | 权限 |
 | :--- | :--- | :--- | :--- |
 | POST | `/api/v1/auth/login` | 登录并返回 JWT + 用户信息 | 公开 |
@@ -29,7 +29,7 @@
 | PUT  | `/api/v1/patients/{id}` | 更新档案与过敏标签 | ADMIN/DOCTOR/本人 |
 | GET  | `/api/v1/patients/{id}/history` | 历次就诊、病历、处方与检查单归档 | 本人或医护 |
 
-## 2. 科室资源与并发挂号 (`熊爽` · `feat/xiongshuang-resource-reg`)
+## 2 科室资源与并发挂号 (`熊爽` · `feat/xiongshuang-resource-reg`)
 | Method | Path | 说明 | 权限 |
 | :--- | :--- | :--- | :--- |
 | GET  | `/api/v1/departments` | 查询所有科室/检查室及当前排队人数 | 已登录 |
@@ -40,7 +40,7 @@
 | POST | `/api/v1/registrations/{id}/cancel` | 退号并回滚号源 | PATIENT/CASHIER/ADMIN |
 | GET  | `/api/v1/registrations/my` | 我的挂号单列表 | PATIENT |
 
-## 3. 医生工作站 (`熊梽巍` · `feat/xiongzhiwei-doctor-station`)
+## 3 医生工作站 (`熊梽巍` · `feat/xiongzhiwei-doctor-station`)
 | Method | Path | 说明 | 权限 |
 | :--- | :--- | :--- | :--- |
 | POST | `/api/v1/doctor/duty-status` | 医生上下班/暂停接诊打卡 | DOCTOR |
@@ -52,7 +52,7 @@
 | POST | `/api/v1/doctor/exam-orders` | 开具多项检查单（**内部自动调用 DAG 智能调度引擎计算最优路线**） | DOCTOR |
 | POST | `/api/v1/doctor/registrations/{regId}/finish` | 完成本次接诊 | DOCTOR |
 
-## 4. 收费结算与药房管理 (`龚宇瀚` · `feat/gongyuhan-billing-pharmacy`)
+## 4 收费结算与药房管理 (`龚宇瀚` · `feat/gongyuhan-billing-pharmacy`)
 | Method | Path | 说明 | 权限 |
 | :--- | :--- | :--- | :--- |
 | GET  | `/api/v1/billing/pending` | 查询待缴费单据（挂号/处方/检查） | CASHIER/PATIENT/ADMIN |
@@ -64,7 +64,7 @@
 | POST | `/api/v1/pharmacy/prescriptions/{rxId}/dispense` | **确认发药（乐观锁自动扣减药品库存，不足返 `409`）** | PHARMACIST/ADMIN |
 | POST | `/api/v1/scheduling/simulate-queue` | 动态调整各检查室排队人数（答辩现场演示路线重排） | ADMIN/DOCTOR/CASHIER |
 
-## 5. 核心创新引擎 (`李青原` · `feat/lqy-core-engine`)
+## 5 核心创新引擎 (`李青原` · `feat/lqy-core-engine`)
 | Method | Path | 说明 | 权限 |
 | :--- | :--- | :--- | :--- |
 | POST | `/api/v1/audit/prescription` | 前置合理用药审方预检（返回 `PASS`/`WARN`/`BLOCK` + 命中规则明细 + 耗时 `ms`） | DOCTOR/PHARMACIST/ADMIN |
@@ -72,7 +72,7 @@
 | GET  | `/api/v1/scheduling/exam-orders/{orderId}` | 查询某张检查单的智能就诊路线图 | 已登录 |
 | GET  | `/api/v1/scheduling/exam-items` | 查询检查目录与医学 DAG 依赖边 | 已登录 |
 
-## 6. 运营决策看板与答辩演示 (`张扬` · `feat/zhangyang-analytics-demo`)
+## 6 运营决策看板与答辩演示 (`张扬` · `feat/zhangyang-analytics-demo`)
 | Method | Path | 说明 | 权限 |
 | :--- | :--- | :--- | :--- |
 | GET  | `/api/v1/analytics/overview` | 今日挂号量、营收、审方拦截次数、平均省时分钟数、低库存药品数 | ADMIN/DOCTOR |

@@ -46,3 +46,6 @@ desktop.ini
 # H2 local files
 *.mv.db
 *.trace.db
+
+# Local agent / tool scratch
+.tools.local/
