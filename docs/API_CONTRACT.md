@@ -1,7 +1,7 @@
-# SmartHIS 统一接口契约 (API Contract v1.0)
+# SmartHIS 统一接口契约 (API Contract v1.1)
 
 > 基础前缀：`/api/v1`  
-> 认证方式：`Authorization: Bearer <jwt_token>`（登录、Swagger 与健康检查接口除外）  
+> 认证方式：`Authorization: Bearer <jwt_token>`（登录、注册、Swagger 与健康检查接口除外）
 > 所有接口统一返回：
 ```json
 {
@@ -25,9 +25,9 @@
 | POST | `/api/v1/admin/users` | 新增医护/收费/药房账号 | ADMIN |
 | GET  | `/api/v1/patients` | 检索患者档案（按姓名/卡号/手机号） | ADMIN/DOCTOR/CASHIER |
 | POST | `/api/v1/patients` | 新建患者档案（含 `allergyTags`） | ADMIN/DOCTOR/CASHIER |
-| GET  | `/api/v1/patients/{id}` | 查询档案详情 | 本人或医护 |
+| GET  | `/api/v1/patients/{id}` | 查询档案详情 | ADMIN/DOCTOR/本人 |
 | PUT  | `/api/v1/patients/{id}` | 更新档案与过敏标签 | ADMIN/DOCTOR/本人 |
-| GET  | `/api/v1/patients/{id}/history` | 历次就诊、病历、处方与检查单归档 | 本人或医护 |
+| GET  | `/api/v1/patients/{id}/history` | 历次就诊、病历、处方与检查单归档 | ADMIN/DOCTOR/本人 |
 
 ## 2 科室资源与并发挂号 (`熊爽` · `feat/xiongshuang-resource-reg`)
 | Method | Path | 说明 | 权限 |
@@ -44,7 +44,7 @@
 | Method | Path | 说明 | 权限 |
 | :--- | :--- | :--- | :--- |
 | POST | `/api/v1/doctor/duty-status` | 医生上下班/暂停接诊打卡 | DOCTOR |
-| GET  | `/api/v1/doctor/summary` | 今日已接诊数、待诊数与剩余号源 | DOCTOR |
+| GET  | `/api/v1/doctor/summary` | 今日完诊数、已付待诊数与开放排班余号 | DOCTOR |
 | GET  | `/api/v1/doctor/queue` | 当前待接诊患者队列 | DOCTOR |
 | POST | `/api/v1/doctor/registrations/{regId}/call` | 叫号并切换状态为 `IN_CONSULT` | DOCTOR |
 | POST | `/api/v1/doctor/records` | 保存/更新电子病历 | DOCTOR |
@@ -76,6 +76,92 @@
 | Method | Path | 说明 | 权限 |
 | :--- | :--- | :--- | :--- |
 | GET  | `/api/v1/analytics/overview` | 今日挂号量、营收、审方拦截次数、平均省时分钟数、低库存药品数 | ADMIN/DOCTOR |
-| GET  | `/api/v1/analytics/dept-congestion` | 各科室实时排队人数、负荷率与拥堵预测等级 | 已登录 |
+| GET  | `/api/v1/analytics/dept-congestion` | 各科室实时排队人数、负荷率与当前拥堵等级 | 已登录 |
 | GET  | `/api/v1/analytics/daily-revenue` | 近 7 日按业务类型（挂号/处方/检查）账单趋势 | ADMIN |
-| POST | `/api/v1/demo/reset-rush-hour` | **一键重置“医院早高峰答辩剧场”演示场景**（需 `ADMIN` 权限） | ADMIN |
+| POST | `/api/v1/demo/reset-rush-hour` | 恢复演示队列、指定排班余量和药品库存，保留业务记录 | ADMIN |
+
+## 7 跨模块联调约定
+
+以下路径以 `/api/v1` 为前缀。示例只展示 `data` 中的相关字段。共享函数和类型见 [frontend/src/api/index.ts](../frontend/src/api/index.ts)，页面调用时省略前缀。
+
+### 7.1 登录、刷新和患者档案
+
+`POST /auth/login` 返回的 `data.user` 和 `GET /auth/me` 返回的 `data` 采用相同的用户结构。登录仍返回顶层 `token` 和 `patientId`，兼容旧调用。以下为种子患者刷新后的字段节选。
+
+```json
+{"id":6,"username":"patient1","realName":"赵测试","role":"PATIENT","patientId":1}
+```
+
+- `id` 是账号 ID，`patientId` 是该账号关联的档案 ID。员工和未绑定档案的账号返回 `patientId: null`。患者端缺少绑定时提示核对档案并停止挂号，不能用账号 ID 代替。员工代挂须先按权限检索并选定档案。
+- 患者只能读写本人档案。收费员可以检索与建档，不能读取详情、修改档案或读取历史。管理员与医生可以读取和修改。用户列表与新增员工响应不承诺会话专用字段。
+- `PUT /patients/{id}` 要求 `name`、`gender`，性别取 `MALE`、`FEMALE` 或 `OTHER`。过敏标签可用中英文逗号分隔，传空字符串清空。保存后重新查询队列并重新审方，不能沿用旧结果。
+
+```ts
+import { get, put, type User, type Patient, type PatientUpdate } from './api'
+
+async function saveMyProfile(update: PatientUpdate) {
+  const user = await get<User>('/auth/me')
+  if (user.role !== 'PATIENT' || user.patientId == null) throw new Error('请先核对患者档案')
+  return put<Patient>(`/patients/${user.patientId}`, update)
+}
+```
+
+### 7.2 挂号、医生队列与收费
+
+1. `POST /registrations` 传入 `{"patientId":1,"scheduleId":1}`。成功后挂号为 `WAITING`，生成一笔 `REG/UNPAID`。待缴窗口可见，医生此时不能叫号。
+2. 从 `GET /billing/pending` 获取账单 ID。向 `POST /billing/{billId}/pay` 提交 `{"payMethod":"MOCK_CASH"}`。只模拟实训支付。挂号费支付后，当天对应医生才看得到这条待诊记录。1 号排班对应 `dr_zhang`，3 号排班对应 `dr_li`。
+3. `GET /doctor/queue` 返回 `DoctorQueueItem[]`，按排班和队列号排序。保留原挂号字段，新增 `patientName` 与 `allergyTags`。档案缺失时这两项为 `null`。未记录标签不能视为已确认无过敏。队列不附带电话和证件信息。
+4. `GET /doctor/summary` 中 `completed` 为今日已完诊数，`waiting` 使用上述待诊条件，`remainQuota` 为该医生今日所有开放排班余号之和。叫号要求医生为 `ON_DUTY`，使用挂号 ID 调用 `POST /doctor/registrations/{regId}/call`。
+5. 退号仅适用于待诊挂号。未付退号后原账单不再出现在待缴列表，旧账单不可支付。已付退号后账单为 `REFUNDED`。重复退号不能再次回补号源。
+
+队列单行节选中，`id` 是后续接诊使用的 `regId`。
+
+```json
+{"id":1,"patientId":1,"patientName":"赵测试","allergyTags":"青霉素","scheduleId":1,"status":"WAITING","queueNumber":19}
+```
+
+### 7.3 审方与前端错误处理
+
+- `POST /audit/prescription` 是预检。成功请求以 HTTP 200 返回 `status`、`hits` 和 `elapsedMs`，即使 `status` 为 `BLOCK` 也不保存处方、不生成账单、不累计拦截次数。
+- `POST /doctor/prescriptions` 必须重新审方。请求示例为 `{"regId":1,"items":[{"drugId":1,"qty":1,"dosageUsage":"实训演示"}]}`。正式阻断以 HTTP 422 返回命中数组，保留 `AUDIT_BLOCKED` 记录，不生成账单。放行和仅预警都返回 `{prescription,audit}` 并生成一笔 `RX` 待付单。预警不需要再次提交。
+- `get<T>`、`post<T>`、`put<T>` 成功时返回解包后的数据，失败时抛 `ApiError`。原始明细保留在 `error.data`。
+
+| HTTP 与业务码 | `error.action` | 页面行为 |
+| --- | --- | --- |
+| 401 | `login` | 当前令牌失效时拦截器清除会话并发出 `his:expired`。登录失败显示原因，旧会话迟到的响应不能清除新令牌 |
+| 403 | `forbidden` | 提示无权限，停止操作，保留当前登录 |
+| 409 | `refresh` | 重新拉取相关号源、队列、账单或库存。核对最新状态后再由操作者决定，禁止自动重放写请求 |
+| 422 | `audit` | 逐条展示 `error.auditHits` 的 `reason`、`suggestion`、`drugs`，无明细时显示 `error.message`。已阻断的单据不得支付或发药 |
+
+### 7.4 排队模拟、检查申请与发药
+
+| 操作 | 权限与输入 | 影响 |
+| --- | --- | --- |
+| `POST /scheduling/optimize` | 已登录，`{"examCodes":["CT_CHEST","US_ABD","BLOOD_FAST","ECG"],"queueOverrides":{"5":10}}` | 只在本次试算覆盖科室 ID 5 的人数，不写库。返回 `Plan`，传统顺序仅用于对照 |
+| `POST /scheduling/simulate-queue` | 管理员、医生、收费员，`{"deptId":5,"currentQueueCount":25}` | 修改启用检查室的当前人数，取值为 0–10000 的整数。成功后重查检查目录和看板，不改写历史路线 |
+| `POST /doctor/exam-orders` | 接诊医生，传入 `regId` 和 `examCodes` | 使用当前数据库队列计算，返回含三项耗时的订单并创建 `EXAM` 账单。待付期间可以预览路线 |
+| `GET /scheduling/exam-orders/{orderId}` | 已登录，患者只可查看本人 | 按 `stepOrder` 返回创建时保存的 `SavedStep[]`，没有试算专用的 `prepMinutes`，不重新计算 |
+
+默认四项检查的传统耗时为 157 分钟，推荐耗时为 117 分钟。固定采血 6 人、B 超 12 人、心电图 1 人时，将 CT 从 10 人调至 25 人可以观察到 CT 与 B 超的顺序交换。
+
+挂号费与处方、检查费用分阶段结算。处方支付后为 `PAID`，检查支付后为 `SCHEDULED`。药房成功发药后处方为 `DISPENSED`。任一明细扣减失败，整张处方回滚至 `PAID`，所有明细库存恢复，已支付的账单仍保留。
+
+### 7.5 看板口径和数据边界
+
+当日统计以数据库当天零点为起点。应用和数据库应使用同一业务时区。看板由张扬实现，正式数据以服务端聚合为准。
+
+| 现有字段 | 数据来源与口径 |
+| --- | --- |
+| `registrations` | 当日创建且未取消的挂号数，含待缴费 |
+| `revenue` | 当日按 `paid_at` 实收且当前为 `PAID` 的账单金额，排除已退款。与收费记录的 `todayTotal` 核对 |
+| `blocked` | 当日创建且 `audit_status=BLOCK` 的正式处方数，同一处方命中多条规则仍只计一次 |
+| `averageSavedMinutes` | 当日创建的检查单按 `saved_minutes` 计算平均，含待付单。仅试算不参与，空集为 0 |
+| `lowStock` | 当前启用且库存小于或等于安全库存的药品种数 |
+| `queue`、`waitMinutes`、`hourlyLoadPercent`、`level` | 科室当前人数、人数乘平均服务分钟数、等待分钟数乘 100 除以 60 取整、当前负荷等级。满 60 分钟为 HIGH，满 30 分钟为 MEDIUM，其余为 LOW |
+| `day`、`bizType`、`amount` | 管理员查看最近七个自然日按支付日期和 REG、RX、EXAM 分组的实收。前端按日期和类别补零 |
+
+**后续字段约定**　当前概览尚未返回预警数和累计省时。预警数按当日正式处方最终状态 `WARN` 计数，累计省时与平均值取同一检查单集合求和。暂缺字段显示「暂无数据」。分时挂号量可按挂号创建时间分桶，不能当成历史队列长度。当前科室表只保存即时快照，分时队列应使用真实采样并标注采样窗口。样本不足时不提供预测，新增存储需组长统一评审。
+
+管理员重置只恢复种子队列、3 号排班余量和布洛芬库存，保留业务记录。不会重设过敏标签或排班日期。连续演示按前后增量核账。
+
+[联调验收记录与复测方式](verification/INTEGRATION.md)

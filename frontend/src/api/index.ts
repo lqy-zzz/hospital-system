@@ -1,9 +1,56 @@
 import axios from 'axios'
 
 export type Role = 'ADMIN' | 'DOCTOR' | 'CASHIER' | 'PHARMACIST' | 'PATIENT'
-export type User = { id: number; realName: string; username: string; role: Role }
+export type User = {
+  id: number
+  realName: string
+  username: string
+  role: Role
+  // 由服务端按当前账号解析，绝不能用 sys_user.id 代替档案 ID。
+  patientId: number | null
+}
 export type Session = { token: string; user: User; patientId: number | null }
-export type Patient = { id: number; name: string; patientNo: string; allergyTags: string }
+export type Patient = { id: number; name: string; patientNo: string; allergyTags: string | null }
+export type PatientUpdate = {
+  name: string
+  gender: 'MALE' | 'FEMALE' | 'OTHER'
+  birthDate?: string
+  phone?: string
+  allergyTags?: string
+  bloodType?: string
+  emergencyNote?: string
+}
+export type DoctorQueueItem = {
+  id: number
+  regNo: string
+  patientId: number
+  patientName: string | null
+  allergyTags: string | null
+  scheduleId: number
+  deptId: number
+  doctorId: number
+  queueNumber: number
+  regFee: number
+  status: 'WAITING'
+  checkedInAt: string
+}
+export type DoctorSummary = { completed: number; waiting: number; remainQuota: number }
+export type Overview = {
+  registrations: number
+  revenue: number
+  blocked: number
+  averageSavedMinutes: number
+  lowStock: number
+}
+export type Congestion = {
+  deptId: number
+  name: string
+  queue: number
+  waitMinutes: number
+  hourlyLoadPercent: number
+  level: 'LOW' | 'MEDIUM' | 'HIGH'
+}
+export type DailyRevenue = { day: string; bizType: 'REG' | 'RX' | 'EXAM'; amount: number }
 export type Drug = {
   id: number
   name: string
@@ -49,6 +96,7 @@ export type Catalog = {
   }[]
 }
 export type Step = {
+  stepOrder: number
   examCode: string
   examName: string
   floorNo: number
@@ -71,10 +119,52 @@ export type Plan = {
   steps: Step[]
   naiveSteps: Step[]
 }
-type Result<T> = { code: number; message: string; data: T; timestamp: number }
+// 查询已存路线只返回落库的步骤，不包含试算专有的 prepMinutes。
+export type SavedStep = Omit<Step, 'prepMinutes'> & {
+  id: number
+  examOrderId: number
+  status: string
+}
+export type QueueChange = { deptId: number; currentQueueCount: number }
+export type OptimizeRequest = { examCodes: string[]; queueOverrides?: Record<number, number> }
+export type AuditHit = Audit['hits'][number]
+
+function isAuditHit(value: unknown): value is AuditHit {
+  if (!value || typeof value !== 'object') return false
+  const hit = value as Record<string, unknown>
+  return (
+    ['ruleCode', 'ruleType', 'severity', 'reason', 'suggestion'].every(
+      (key) => typeof hit[key] === 'string',
+    ) &&
+    Array.isArray(hit.drugs) &&
+    hit.drugs.every((name) => typeof name === 'string')
+  )
+}
+
+export type Result<T> = { code: number; message: string; data: T; timestamp: number }
 export class ApiError extends Error {
   readonly code: number
   readonly data: unknown
+  // 409 由当前页面重查受影响的资源。支付、挂号、发药等写操作不可自动重放。
+  get action() {
+    switch (this.code) {
+      case 401:
+        return 'login'
+      case 403:
+        return 'forbidden'
+      case 409:
+        return 'refresh'
+      case 422:
+        return 'audit'
+      default:
+        return 'message'
+    }
+  }
+
+  get auditHits(): AuditHit[] {
+    return this.code === 422 && Array.isArray(this.data) ? this.data.filter(isAuditHit) : []
+  }
+
   constructor(code: number, message: string, data: unknown) {
     super(message)
     this.name = 'ApiError'
@@ -85,7 +175,9 @@ export class ApiError extends Error {
 const api = axios.create({ baseURL: '/api/v1', timeout: 12000 })
 api.interceptors.request.use((config) => {
   const token = sessionStorage.getItem('his.token')
-  if (token && config.url !== '/auth/login') config.headers.Authorization = 'Bearer ' + token
+  if (token && config.url !== '/auth/login' && config.url !== '/auth/register') {
+    config.headers.Authorization = 'Bearer ' + token
+  }
   return config
 })
 api.interceptors.response.use(
@@ -116,4 +208,7 @@ export async function get<T>(path: string) {
 }
 export async function post<T>(path: string, data: unknown) {
   return (await api.post<Result<T>>(path, data)).data.data
+}
+export async function put<T>(path: string, data: unknown) {
+  return (await api.put<Result<T>>(path, data)).data.data
 }
