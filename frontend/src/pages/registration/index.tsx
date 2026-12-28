@@ -840,16 +840,17 @@ export default function RegistrationPage({ user }: { user: User }) {
             <Clock3 />
             {isPatient ? '我的挂号' : '本次代挂回执'}
           </h2>
-          <button
-            className="outline-btn"
-            disabled={busy}
-            onClick={() =>
-              void (isPatient ? loadMine() : Promise.resolve()).catch((e) => void handleError(e, false, 'view'))
-            }
-          >
-            <RefreshCw size={14} />
-            刷新记录
-          </button>
+          {/* 代挂回执只来自当前会话，员工侧没有可「刷新」的远端记录，按钮仅对患者展示 */}
+          {isPatient && (
+            <button
+              className="outline-btn"
+              disabled={busy}
+              onClick={() => void loadMine().catch((e) => void handleError(e, false, 'view'))}
+            >
+              <RefreshCw size={14} />
+              刷新记录
+            </button>
+          )}
         </div>
         {!isPatient && (
           <p className="hint mt-2">员工不调用「我的挂号」接口；此处仅展示当前会话已办理的代挂回执。</p>
