@@ -89,6 +89,72 @@ def check_load_failure(page, port):
     print("图表分包加载失败、切换与刷新恢复通过")
 
 
+def check_session_recovery(page, port):
+    """注入网络故障与迟到响应。验证的是页面和真实 Axios 拦截器。"""
+    page.set_default_timeout(12000)
+    page.goto(f"http://127.0.0.1:{port}/", wait_until="networkidle")
+    page.evaluate("""() => {
+        sessionStorage.setItem('expiredCount', '0')
+    }""")
+    page.add_init_script("""window.addEventListener('his:expired', () => {
+        sessionStorage.expiredCount = String(Number(sessionStorage.expiredCount) + 1)
+    })""")
+
+    def button(name):
+        return page.get_by_role("button", name=name, exact=True)
+
+    def sign_in(role):
+        button(role).click()
+        button("登录系统").click()
+        expect(page.locator(".who small")).to_have_text(role)
+
+    def token():
+        return page.evaluate("sessionStorage.getItem('his.token')")
+
+    def expired():
+        return page.evaluate("Number(sessionStorage.expiredCount)")
+
+    sign_in("患者")
+    original = token()
+    me = "**/api/v1/auth/me"
+    for code, message in [(0, "暂时无法验证"), (403, "无权"), (500, "暂时无法验证")]:
+        def fail(route):
+            if code == 0:
+                route.abort()
+            else:
+                route.fulfill(status=code, json={"code": code, "message": "演示故障"})
+
+        page.route(me, fail, times=1)
+        page.reload()
+        expect(page.get_by_role("alert")).to_contain_text(message)
+        expect(page.locator("aside")).to_have_count(0)
+        assert token() == original and expired() == 0
+        button("重新验证").click()
+        expect(page.locator(".who small")).to_have_text("患者")
+
+    # 挂起旧账号发出的目录请求。在同一文档内退出并登录另一个账号，再放回旧 401。
+    delayed = []
+    page.route("**/api/v1/scheduling/exam-items", lambda route: delayed.append(route), times=1)
+    with page.expect_request("**/api/v1/scheduling/exam-items"):
+        page.reload()
+    button("退出登录").click()
+    sign_in("医生")
+    expect(page.locator(ROUTE_CHART)).to_be_visible()
+    latest = token()
+    assert latest and latest != original and len(delayed) == 1
+    with page.expect_response(lambda r: r.status == 401):
+        delayed[0].fulfill(status=401, json={"code": 401, "message": "旧会话"})
+    page.wait_for_load_state("networkidle")
+    expect(page.locator(".who small")).to_have_text("医生")
+    assert token() == latest and expired() == 0
+
+    page.route(me, lambda r: r.fulfill(status=401, json={"code": 401}), times=1)
+    page.reload()
+    expect(button("登录系统")).to_be_visible()
+    assert token() is None and expired() == 1
+    print("断网、403、500 保留会话并重试，迟到 401 不影响新会话，当前 401 退出一次，均通过")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=4173, help="本机 Vite preview 端口")
@@ -109,11 +175,12 @@ def main():
                     check_role(page, role, args.port, required)
                 finally:
                     page.context.close()
-            page = browser.new_page(viewport={"width": 1366, "height": 850})
-            try:
-                check_load_failure(page, args.port)
-            finally:
-                page.context.close()
+            for check in (check_load_failure, check_session_recovery):
+                page = browser.new_page(viewport={"width": 1366, "height": 850})
+                try:
+                    check(page, args.port)
+                finally:
+                    page.context.close()
         finally:
             browser.close()
 
