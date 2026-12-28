@@ -1,11 +1,135 @@
-import { Pending } from '../../layouts/Pending'
+import { useEffect, useState } from 'react'
+import { get, post, type User } from '../../api'
 
-export default function Page() {
+type Bill = {
+  id: number
+  billNo: string
+  regId: number
+  patientId: number
+  bizType: 'REG' | 'RX' | 'EXAM'
+  amount: number
+  status: string
+  paidAt: string
+}
+type Summary = { records: Bill[]; todayTotal: number }
+const labels = { REG: '挂号费', RX: '处方费', EXAM: '检查费' }
+const money = (amount: number) => '¥' + Number(amount).toFixed(2)
+
+export default function Billing({ user }: { user: User }) {
+  const staff = user.role === 'ADMIN' || user.role === 'CASHIER'
+  const [bills, setBills] = useState<Bill[]>([])
+  const [summary, setSummary] = useState<Summary>()
+  const [regFilter, setRegFilter] = useState('')
+  const visible = bills.filter((bill) => !regFilter || bill.regId === Number(regFilter))
+  const [method, setMethod] = useState('MOCK_CASH')
+  const [busy, setBusy] = useState(true)
+  const [notice, setNotice] = useState('')
+  const [error, setError] = useState('')
+
+  async function refresh() {
+    setBusy(true)
+    try {
+      const [pending, history] = await Promise.all([
+        get<Bill[]>('/billing/pending'),
+        staff ? get<Summary>('/billing/records') : undefined,
+      ])
+      setBills(pending)
+      setSummary(history)
+    } catch (e) {
+      setError((prior) => [prior, (e as Error).message].filter(Boolean).join('。'))
+      setBills([])
+      setSummary(undefined)
+    } finally {
+      setBusy(false)
+    }
+  }
+  useEffect(() => {
+    void refresh()
+  }, [staff])
+
+  async function pay(bill: Bill) {
+    if (!window.confirm('确认支付' + labels[bill.bizType] + ' ' + money(bill.amount) + '？')) return
+    setBusy(true)
+    setNotice('')
+    setError('')
+    try {
+      await post('/billing/' + bill.id + '/pay', { payMethod: method })
+      setNotice(bill.billNo + ' 已缴费')
+    } catch (e) {
+      setError((e as Error).message)
+    }
+    await refresh()
+  }
   return (
-    <Pending
-      title="收费结算"
-      task="查询待缴费单据、结算与缴费记录"
-      branch="feat/gongyuhan-billing-pharmacy"
-    />
+    <>
+      <div className="pagehead">
+        <h1>收费结算</h1>
+        <button
+          className="outline-btn"
+          disabled={busy}
+          onClick={() => {
+            setError('')
+            void refresh()
+          }}
+        >
+          刷新账单
+        </button>
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
+      <section className="panel space-y-3">
+        <h2>{staff ? '待缴账单' : '我的待缴账单'}</h2>
+        <label className="field block">
+          按挂号 ID 筛选{' '}
+          <input
+            type="number"
+            min="1"
+            placeholder="全部挂号"
+            value={regFilter}
+            onChange={(e) => setRegFilter(e.target.value)}
+          />
+        </label>
+        <label>
+          模拟支付方式{' '}
+          <select disabled={busy} value={method} onChange={(e) => setMethod(e.target.value)}>
+            <option value="MOCK_CASH">现金</option>
+            <option value="MOCK_WECHAT">微信</option>
+            <option value="MOCK_ALIPAY">支付宝</option>
+          </select>
+        </label>
+        {busy && <p>正在更新账单…</p>}
+        {!busy && !error && !visible.length && <p>暂无待缴账单</p>}
+        {visible.map((bill) => (
+          <div className="flex flex-wrap items-center gap-3 border-t py-3" key={bill.id}>
+            <b>{labels[bill.bizType]}</b>
+            <span>{bill.billNo}</span>
+            <span>挂号 #{bill.regId}</span>
+            {staff && <span>患者 #{bill.patientId}</span>}
+            <strong>{money(bill.amount)}</strong>
+            <button className="outline-btn ml-auto" disabled={busy} onClick={() => pay(bill)}>
+              缴费
+            </button>
+          </div>
+        ))}
+      </section>
+      {staff && summary && (
+        <section className="panel mt-5 space-y-3">
+          <h2>收款记录</h2>
+          <p>
+            今日实收 <strong>{money(summary.todayTotal)}</strong>
+          </p>
+          {summary.records.length === 0 && <p>暂无收款记录</p>}
+          {summary.records.map((bill) => (
+            <div className="flex flex-wrap gap-3 border-t py-2" key={bill.id}>
+              <b>{labels[bill.bizType]}</b>
+              <span>{bill.billNo}</span>
+              <span>{money(bill.amount)}</span>
+              <span>{bill.status === 'REFUNDED' ? '已退款' : '已收款'}</span>
+              <time>{bill.paidAt?.replace('T', ' ')}</time>
+            </div>
+          ))}
+        </section>
+      )}
+    </>
   )
 }
