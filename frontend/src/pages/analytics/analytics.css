@@ -1,0 +1,1107 @@
+.ana-page {
+  --ana-blue: #0284c7;
+  --ana-blue-deep: #075985;
+  --ana-green: #10b981;
+  --ana-amber: #f59e0b;
+  --ana-red: #ef4444;
+  --ana-violet: #7c3aed;
+  --ana-ink: #0f2942;
+  --ana-muted: #687d92;
+  --ana-line: #e2e8f0;
+  position: relative;
+  color: var(--ana-ink);
+  isolation: isolate;
+}
+
+.ana-page::before {
+  content: '';
+  position: absolute;
+  inset: -30px -24px auto;
+  height: 240px;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 6% 5%, #bae6fd66, transparent 36%),
+    radial-gradient(circle at 92% 16%, #99f6e44d, transparent 28%);
+}
+
+.ana-hero {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 28px;
+  padding: 7px 2px 24px;
+}
+
+.ana-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 750;
+  letter-spacing: 0.12em;
+  color: var(--ana-blue);
+}
+
+.ana-title-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 11px;
+}
+
+.ana-title-row h1 {
+  font-size: clamp(28px, 3vw, 39px);
+  line-height: 1.16;
+  font-weight: 780;
+  letter-spacing: -0.035em;
+  color: #08243d;
+}
+
+.ana-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid #a7f3d0;
+  border-radius: 999px;
+  padding: 4px 9px;
+  color: #047857;
+  background: #ecfdf5;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.ana-live i,
+.ana-status i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 4px #6ee7b733;
+}
+
+.ana-hero p {
+  margin-top: 10px;
+  color: var(--ana-muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.ana-hero-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 9px;
+  flex-wrap: wrap;
+  padding-bottom: 2px;
+}
+
+.ana-updated {
+  width: 100%;
+  text-align: right;
+  color: #8294a8;
+  font-size: 11px;
+  margin-bottom: 1px;
+}
+
+.ana-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 38px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  padding: 8px 13px;
+  font-size: 13px;
+  font-weight: 650;
+  transition:
+    transform 0.16s ease,
+    box-shadow 0.16s ease,
+    background 0.16s ease;
+}
+
+.ana-button:not(:disabled):active {
+  transform: translateY(1px);
+}
+
+.ana-button-ghost {
+  border-color: #d8e4ee;
+  background: #ffffffd9;
+  color: #48627b;
+  box-shadow: 0 4px 14px #1e3a5f0a;
+}
+
+.ana-button-ghost:not(:disabled):hover {
+  color: var(--ana-blue-deep);
+  border-color: #9dd7f6;
+  background: white;
+}
+
+.ana-button-reset {
+  color: #9a4e06;
+  border-color: #fed7aa;
+  background: #fff7ed;
+  box-shadow: 0 5px 16px #f9731614;
+}
+
+.ana-button-reset:not(:disabled):hover {
+  color: #7c2d12;
+  background: #ffedd5;
+  border-color: #fdba74;
+}
+
+.ana-button-danger {
+  color: white;
+  background: linear-gradient(135deg, #0284c7, #0369a1);
+  box-shadow: 0 8px 18px #0369a133;
+}
+
+.ana-button-danger:not(:disabled):hover {
+  color: white;
+  background: linear-gradient(135deg, #0276b3, #075985);
+  box-shadow: 0 10px 22px #0759853d;
+}
+
+.ana-alert,
+.ana-notice {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border-radius: 11px;
+  padding: 11px 14px;
+  margin-bottom: 15px;
+  font-size: 13px;
+}
+
+.ana-alert {
+  border: 1px solid #fecaca;
+  background: #fff1f2;
+  color: #b42318;
+}
+
+.ana-alert button {
+  margin-left: auto;
+  text-decoration: underline;
+  font-weight: 700;
+}
+
+.ana-notice {
+  border: 1px solid #a7f3d0;
+  background: #ecfdf5;
+  color: #047857;
+  font-weight: 600;
+}
+
+.ana-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 13px;
+}
+
+.ana-kpi {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--ana-line);
+  border-radius: 16px;
+  padding: 16px 17px 15px;
+  background: #fff;
+  box-shadow: 0 7px 22px #163e640a;
+}
+
+.ana-kpi::after {
+  content: '';
+  position: absolute;
+  right: -27px;
+  top: -34px;
+  width: 100px;
+  height: 100px;
+  border-radius: 50%;
+  background: var(--tint);
+}
+
+.ana-kpi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  position: relative;
+  z-index: 1;
+  color: #5e7389;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.ana-kpi-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  color: var(--accent);
+  background: var(--tint);
+}
+
+.ana-kpi-value {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  position: relative;
+  z-index: 1;
+  margin-top: 7px;
+}
+
+.ana-kpi-value strong {
+  font-size: clamp(24px, 2.1vw, 31px);
+  line-height: 1.15;
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-deep);
+}
+
+.ana-kpi-value small {
+  color: #708499;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ana-kpi p {
+  margin-top: 8px;
+  color: #8394a6;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.ana-kpi-blue {
+  --accent: #0284c7;
+  --accent-deep: #075985;
+  --tint: #e0f2fe;
+}
+
+.ana-kpi-green {
+  --accent: #0f9f79;
+  --accent-deep: #047857;
+  --tint: #d1fae5;
+}
+
+.ana-kpi-red {
+  --accent: #ef4444;
+  --accent-deep: #b91c1c;
+  --tint: #fee2e2;
+}
+
+.ana-kpi-violet {
+  --accent: #7c3aed;
+  --accent-deep: #5b21b6;
+  --tint: #ede9fe;
+}
+
+.ana-kpi-amber {
+  --accent: #f59e0b;
+  --accent-deep: #b45309;
+  --tint: #fef3c7;
+}
+
+.ana-kpi-skeleton {
+  height: 126px;
+  background: linear-gradient(100deg, #fff 25%, #f1f5f9 40%, #fff 60%);
+  background-size: 220% 100%;
+  animation: ana-shimmer 1.35s infinite linear;
+}
+
+.ana-chart-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(340px, 0.9fr);
+  gap: 15px;
+  align-items: start;
+  margin-top: 15px;
+}
+
+.ana-panel {
+  border: 1px solid var(--ana-line);
+  border-radius: 17px;
+  background: #fff;
+  padding: 20px 21px;
+  box-shadow: 0 9px 28px #153b5d0b;
+  min-width: 0;
+}
+
+.ana-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.ana-panel-head > div {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  min-width: 0;
+}
+
+.ana-panel h2 {
+  color: #18354f;
+  font-size: 16px;
+  line-height: 1.3;
+  font-weight: 730;
+}
+
+.ana-panel-head p {
+  margin-top: 3px;
+  color: #8999aa;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.ana-section-icon {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 35px;
+  height: 35px;
+  border-radius: 11px;
+  color: var(--ana-blue);
+  background: #e0f2fe;
+}
+
+.ana-section-green {
+  color: #059669;
+  background: #d1fae5;
+}
+
+.ana-section-violet {
+  color: #7c3aed;
+  background: #ede9fe;
+}
+
+.ana-status {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 999px;
+  padding: 5px 9px;
+  font-size: 10px;
+  font-weight: 750;
+}
+
+.ana-status-red {
+  color: #b91c1c;
+  background: #fee2e2;
+}
+
+.ana-status-green {
+  color: #047857;
+  background: #d1fae5;
+}
+
+.ana-chart {
+  width: 100%;
+}
+
+.ana-chart-congestion {
+  height: 342px;
+  margin-top: 10px;
+}
+
+.ana-heatmap {
+  display: grid;
+  grid-template-columns: 58px repeat(8, minmax(46px, 1fr));
+  gap: 4px;
+  overflow-x: auto;
+  margin-top: 4px;
+  padding: 10px 8px;
+  border: 1px solid #e8eef3;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.ana-heatmap-label {
+  overflow: hidden;
+  color: #7c90a3;
+  font-size: 10px;
+  line-height: 1.25;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ana-heatmap-corner {
+  align-self: center;
+  font-weight: 700;
+}
+
+.ana-heatmap-row {
+  display: contents;
+}
+
+.ana-heatmap-row-label {
+  display: flex;
+  align-items: center;
+  color: #4f687e;
+  font-size: 10px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.ana-heat-cell {
+  display: grid;
+  place-items: center;
+  min-height: 30px;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+.ana-heat-LOW {
+  color: #0369a1;
+  background: #e0f2fe;
+}
+
+.ana-heat-MEDIUM {
+  color: #92400e;
+  background: #fef3c7;
+}
+
+.ana-heat-HIGH {
+  color: #b91c1c;
+  background: #fee2e2;
+}
+
+.ana-heat-none {
+  color: #94a3b8;
+  background: #eef2f6;
+  border: 1px dashed #d5dfe8;
+}
+
+.ana-method-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 9px;
+  color: #7b8fa2;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.ana-method-note svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: #0284c7;
+}
+
+.ana-chart-revenue {
+  height: 248px;
+  margin-top: 6px;
+}
+
+.ana-insight-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+  border-top: 1px solid #edf2f6;
+  margin-top: 3px;
+  padding-top: 14px;
+}
+
+.ana-insight-row > div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  border-radius: 10px;
+  background: #f8fafc;
+  padding: 9px 10px;
+}
+
+.ana-insight-icon {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+}
+
+.ana-insight-red {
+  color: #dc2626;
+  background: #fee2e2;
+}
+
+.ana-insight-blue {
+  color: #0284c7;
+  background: #e0f2fe;
+}
+
+.ana-insight-amber {
+  color: #d97706;
+  background: #fef3c7;
+}
+
+.ana-insight-row small,
+.ana-revenue-total small {
+  display: block;
+  color: #8a9aab;
+  font-size: 10px;
+}
+
+.ana-insight-row b {
+  display: block;
+  overflow: hidden;
+  margin-top: 2px;
+  color: #244059;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ana-revenue-total {
+  margin-top: 20px;
+  border-radius: 12px;
+  padding: 13px 14px;
+  background:
+    linear-gradient(135deg, #effbf7, #f0f9ff 72%),
+    white;
+  border: 1px solid #d7f2e8;
+}
+
+.ana-revenue-total strong {
+  display: block;
+  margin-top: 3px;
+  color: #075f4b;
+  font-size: 25px;
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+}
+
+.ana-revenue-total span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 5px;
+  color: #4b8173;
+  font-size: 10px;
+}
+
+.ana-locked,
+.ana-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  text-align: center;
+  color: #8294a8;
+}
+
+.ana-locked {
+  min-height: 357px;
+  padding: 30px;
+}
+
+.ana-locked > span {
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  border-radius: 18px;
+  color: #0284c7;
+  background: #e0f2fe;
+}
+
+.ana-locked h3 {
+  margin-top: 15px;
+  color: #29465f;
+  font-size: 16px;
+  font-weight: 720;
+}
+
+.ana-locked p {
+  max-width: 290px;
+  margin-top: 7px;
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.ana-empty {
+  min-height: 250px;
+  gap: 11px;
+  font-size: 13px;
+}
+
+.ana-department-panel {
+  margin-top: 15px;
+}
+
+.ana-department-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 11px;
+  margin-top: 18px;
+}
+
+.ana-department {
+  --dept: #0284c7;
+  --dept-soft: #e0f2fe;
+  border: 1px solid #e3ebf1;
+  border-radius: 13px;
+  padding: 13px;
+  background: linear-gradient(180deg, #ffffff, #fbfdff);
+  transition:
+    transform 0.18s ease,
+    box-shadow 0.18s ease;
+}
+
+.ana-department:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 23px #153b5d12;
+}
+
+.ana-level-HIGH {
+  --dept: #ef4444;
+  --dept-soft: #fee2e2;
+}
+
+.ana-level-MEDIUM {
+  --dept: #f59e0b;
+  --dept-soft: #fef3c7;
+}
+
+.ana-department-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ana-dept-code {
+  display: block;
+  max-width: 112px;
+  overflow: hidden;
+  color: #8ca0b3;
+  font-size: 9px;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ana-department h3 {
+  margin-top: 3px;
+  color: #213e57;
+  font-size: 13px;
+  line-height: 1.35;
+  font-weight: 720;
+}
+
+.ana-level-chip-HIGH,
+.ana-level-chip-MEDIUM,
+.ana-level-chip-LOW {
+  flex: 0 0 auto;
+  border-radius: 999px;
+  padding: 4px 7px;
+  font-size: 9px;
+  font-weight: 750;
+}
+
+.ana-level-chip-HIGH {
+  color: #b91c1c;
+  background: #fee2e2;
+}
+
+.ana-level-chip-MEDIUM {
+  color: #a16207;
+  background: #fef3c7;
+}
+
+.ana-level-chip-LOW {
+  color: #047857;
+  background: #d1fae5;
+}
+
+.ana-department-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 12px;
+}
+
+.ana-department-metrics p {
+  min-width: 0;
+}
+
+.ana-department-metrics small {
+  display: block;
+  color: #90a0b0;
+  font-size: 9px;
+}
+
+.ana-department-metrics b {
+  display: inline-block;
+  margin-top: 3px;
+  color: #1f3b54;
+  font-size: 16px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.ana-department-metrics em {
+  margin-left: 2px;
+  color: #8294a8;
+  font-size: 9px;
+  font-style: normal;
+}
+
+.ana-load {
+  margin-top: 12px;
+}
+
+.ana-load > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  color: #8294a8;
+  font-size: 9px;
+}
+
+.ana-load b {
+  color: var(--dept);
+  font-size: 10px;
+}
+
+.ana-load-track {
+  height: 5px;
+  overflow: hidden;
+  margin-top: 5px;
+  border-radius: 99px;
+  background: #edf2f6;
+}
+
+.ana-load-track i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--dept) 72%, white), var(--dept));
+}
+
+.ana-sample-trend {
+  margin-top: 11px;
+  border-top: 1px solid #edf2f6;
+  padding-top: 9px;
+}
+
+.ana-sample-trend > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #899aac;
+  font-size: 9px;
+}
+
+.ana-sample-trend b {
+  color: #52708a;
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ana-sample-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  height: 38px;
+  overflow: hidden;
+  margin-top: 5px;
+  border-radius: 7px;
+  padding: 0 8px;
+  background:
+    linear-gradient(180deg, #f8fbfd, #f1f7fb),
+    white;
+}
+
+.ana-sample-bars i {
+  flex: 1 1 0;
+  min-width: 4px;
+  max-width: 12px;
+  border-radius: 3px 3px 0 0;
+  background: linear-gradient(180deg, #7dd3fc, #0284c7);
+}
+
+.ana-forecast {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 11px;
+}
+
+.ana-forecast > div {
+  min-width: 0;
+  border-radius: 8px;
+  padding: 7px 6px;
+  background: #f7fafc;
+}
+
+.ana-forecast small,
+.ana-forecast b,
+.ana-forecast span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ana-forecast small {
+  color: #91a1b1;
+  font-size: 8px;
+}
+
+.ana-forecast b {
+  margin-top: 2px;
+  color: #29465f;
+  font-size: 11px;
+}
+
+.ana-forecast span {
+  color: #8294a8;
+  font-size: 8px;
+}
+
+.ana-forecast-factor {
+  background: var(--dept-soft) !important;
+}
+
+.ana-forecast-factor b {
+  color: var(--dept);
+}
+
+.ana-forecast-note {
+  grid-column: 1 / -1;
+  color: #788ea3 !important;
+  background: #f8fafc !important;
+  font-size: 9px;
+  line-height: 1.5;
+  white-space: normal;
+}
+
+.ana-forecast-empty {
+  grid-column: 1 / -1;
+  border: 1px dashed #d7e2eb;
+  background: #f8fafc !important;
+}
+
+.ana-forecast-empty b {
+  color: #60768c;
+}
+
+.ana-forecast-empty span {
+  white-space: normal !important;
+  line-height: 1.45;
+}
+
+.ana-refresh-note {
+  flex: 0 0 auto;
+  color: #8ba0b4;
+  font-size: 10px;
+}
+
+.ana-footnote {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 16px 10px 1px;
+  color: #8ba0b3;
+  font-size: 10px;
+  text-align: center;
+}
+
+.ana-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: 22px;
+  background: #0f2b455c;
+  backdrop-filter: blur(5px);
+}
+
+.ana-dialog {
+  position: relative;
+  width: min(100%, 470px);
+  border: 1px solid #dce7ef;
+  border-radius: 20px;
+  padding: 27px 27px 23px;
+  background: white;
+  box-shadow: 0 28px 80px #0f2b4557;
+  animation: ana-dialog-in 0.2s ease-out both;
+}
+
+.ana-dialog-close {
+  position: absolute;
+  top: 13px;
+  right: 13px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  color: #7890a5;
+  background: #f4f7fa;
+}
+
+.ana-dialog-icon {
+  display: grid;
+  place-items: center;
+  width: 50px;
+  height: 50px;
+  border-radius: 15px;
+  color: #b45309;
+  background: #fef3c7;
+}
+
+.ana-dialog h2 {
+  margin-top: 15px;
+  color: #173750;
+  font-size: 21px;
+  font-weight: 760;
+  letter-spacing: -0.02em;
+}
+
+.ana-dialog > p {
+  margin-top: 8px;
+  color: #6d8297;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.ana-dialog-scenarios {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 16px;
+}
+
+.ana-dialog-scenarios span {
+  border: 1px solid #e5edf3;
+  border-radius: 8px;
+  padding: 6px 8px;
+  color: #4d667d;
+  background: #f8fafc;
+  font-size: 11px;
+}
+
+.ana-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 23px;
+}
+
+.ana-spin {
+  animation: ana-spin 0.8s linear infinite;
+}
+
+@keyframes ana-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes ana-shimmer {
+  to {
+    background-position-x: -220%;
+  }
+}
+
+@keyframes ana-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+}
+
+@media (max-width: 1240px) {
+  .ana-kpi-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .ana-chart-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ana-department-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 900px) {
+  .ana-hero {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 17px;
+  }
+
+  .ana-hero-actions {
+    justify-content: flex-start;
+  }
+
+  .ana-updated {
+    text-align: left;
+  }
+
+  .ana-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ana-department-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 620px) {
+  .ana-kpi-grid,
+  .ana-department-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ana-panel {
+    padding: 16px;
+  }
+
+  .ana-panel-head {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 11px;
+  }
+
+  .ana-insight-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ana-chart-congestion {
+    height: 350px;
+  }
+
+  .ana-dialog {
+    padding: 23px 19px 19px;
+  }
+
+  .ana-dialog-actions {
+    align-items: stretch;
+    flex-direction: column-reverse;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ana-page *,
+  .ana-page *::before,
+  .ana-page *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
