@@ -67,6 +67,8 @@ export default function DoctorPage({ user }: { user: User }) {
   // 用 ref 跟踪当前挂号 ID，避免旧患者请求的迟到响应覆盖新患者界面。
   const currentRegIdRef = useRef<number | null>(null)
   const orderRef = useRef<number | null>(null)
+  // 接诊查询序号：并发/迟到响应只允许最后一次结果落地，旧响应直接丢弃。
+  const loadSeqRef = useRef(0)
 
   function applyCurrent(item: DoctorQueueItem | null) {
     currentRegIdRef.current = item?.id ?? null
@@ -123,6 +125,47 @@ export default function DoctorPage({ user }: { user: User }) {
     setRouteError('')
   }
 
+  // 过敏标签：有标签红色高亮；缺失或全空白时醒目提示当面核实。
+  function allergyTag(tags: string | null | undefined) {
+    const text = (tags ?? '').trim()
+    if (text) {
+      return (
+        <span
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            padding: '3px 10px',
+            borderRadius: 6,
+            background: '#fff1f2',
+            color: '#b91c1c',
+            fontSize: 13,
+            fontWeight: 600,
+          }}
+        >
+          <ShieldAlert size={14} /> 过敏：{text}
+        </span>
+      )
+    }
+    return (
+      <span
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 6,
+          padding: '3px 10px',
+          borderRadius: 6,
+          background: '#fffbeb',
+          color: '#985007',
+          fontSize: 13,
+          fontWeight: 500,
+        }}
+      >
+        <ShieldAlert size={14} /> 未采集，请当面核实
+      </span>
+    )
+  }
+
   function toQueueItem(c: CurrentConsultation): DoctorQueueItem {
     return {
       id: c.id,
@@ -148,12 +191,21 @@ export default function DoctorPage({ user }: { user: User }) {
 
   // 重新查询当前接诊；失败时保持原接诊状态，绝不当作空闲。
   async function loadCurrent(): Promise<DoctorQueueItem | null> {
+    const seq = ++loadSeqRef.current
     const c = await getCurrentConsultation()
+    // 旧请求迟到：期间挂号已被其它操作切换，丢弃本次响应，不覆盖当前界面。
+    if (loadSeqRef.current !== seq) return null
     if (!c) {
+      // 已无接诊：彻底清空上一人的病历草稿、处方、审方结果、检查勾选、订单与路线。
+      resetPatientDraft()
       applyCurrent(null)
       return null
     }
     const item = toQueueItem(c)
+    if (currentRegIdRef.current !== item.id) {
+      // 挂号 ID 改变：先清空上一人全部上下文，再恢复新挂号，避免残留药品/检查项串单。
+      resetPatientDraft()
+    }
     applyCurrent(item)
     if (c.record) {
       setChiefComplaint(c.record.chiefComplaint ?? '')
@@ -162,8 +214,12 @@ export default function DoctorPage({ user }: { user: User }) {
       setAdvice(c.record.advice ?? '')
       setRecordSaved(true)
     } else {
-      resetPatientDraft()
-      applyCurrent(item)
+      // 新挂号尚未保存病历：病历草稿保持为空。
+      setChiefComplaint('')
+      setPresentIllness('')
+      setDiagnosis('')
+      setAdvice('')
+      setRecordSaved(false)
     }
     return item
   }
@@ -498,15 +554,7 @@ export default function DoctorPage({ user }: { user: User }) {
                         挂号费 {item.regFee} 元 · {item.regNo}
                       </span>
                     </div>
-                    <div className="stats">
-                      {(item.allergyTags ?? '').trim() ? (
-                        <span className="caution" style={{ padding: '2px 8px', borderRadius: 6 }}>
-                          过敏：{item.allergyTags}
-                        </span>
-                      ) : (
-                        <span className="hint">过敏史未采集，请当面核实</span>
-                      )}
-                    </div>
+                    <div className="stats">{allergyTag(item.allergyTags)}</div>
                     <button
                       className="primary"
                       style={{ width: 'auto', height: 36, marginTop: 10 }}
@@ -531,6 +579,7 @@ export default function DoctorPage({ user }: { user: User }) {
                   完诊
                 </button>
               </div>
+              <div className="mt-3">{allergyTag(current.allergyTags)}</div>
               <fieldset disabled={busy}>
                 <label className="block mt-3">
                   主诉
@@ -664,18 +713,70 @@ export default function DoctorPage({ user }: { user: User }) {
               )}
 
               {(blocked.length > 0 || blockMessage) && (
-                <div role="alert">
-                  <div className="outcome BLOCK">
-                    <ShieldAlert size={20} /> 处方被前置审方阻断，未生成账单
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  onClick={clearPrescriptionResult}
+                  style={{
+                    position: 'fixed',
+                    inset: 0,
+                    background: '#16324b55',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    zIndex: 50,
+                    padding: 16,
+                  }}
+                >
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    style={{
+                      background: '#fff',
+                      borderRadius: 12,
+                      maxWidth: 520,
+                      width: '100%',
+                      boxShadow: '0 20px 50px rgba(0,0,0,.22)',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <div
+                      style={{
+                        background: '#fef2f2',
+                        borderLeft: '4px solid #ef4444',
+                        padding: '16px 18px',
+                        display: 'flex',
+                        gap: 10,
+                        alignItems: 'center',
+                        color: '#b91c1c',
+                        fontWeight: 600,
+                        fontSize: 15,
+                      }}
+                    >
+                      <ShieldAlert size={20} /> 处方被前置审方阻断，未生成账单
+                    </div>
+                    <div style={{ padding: '16px 18px', maxHeight: '52vh', overflowY: 'auto' }}>
+                      {blocked.map((hit) => (
+                        <article className="hit" key={hit.ruleCode}>
+                          <b className={hit.severity}>{ruleNames[hit.ruleType] ?? hit.ruleType}</b>　{hit.drugs.join('、')}
+                          <p>{hit.reason}</p>
+                          <p className="muted">{hit.suggestion}</p>
+                        </article>
+                      ))}
+                      {blockMessage && <p className="hit">{blockMessage}</p>}
+                    </div>
+                    <div
+                      style={{
+                        padding: '12px 18px',
+                        borderTop: '1px solid #e2e8f0',
+                        display: 'flex',
+                        justifyContent: 'flex-end',
+                      }}
+                    >
+                      <button className="primary" style={{ width: 'auto' }} onClick={clearPrescriptionResult}>
+                        我知道了
+                      </button>
+                    </div>
                   </div>
-                  {blocked.map((hit) => (
-                    <article className="hit" key={hit.ruleCode}>
-                      <b className={hit.severity}>{ruleNames[hit.ruleType] ?? hit.ruleType}</b>　{hit.drugs.join('、')}
-                      <p>{hit.reason}</p>
-                      <p className="muted">{hit.suggestion}</p>
-                    </article>
-                  ))}
-                  {blockMessage && <p className="hit">{blockMessage}</p>}
                 </div>
               )}
 
