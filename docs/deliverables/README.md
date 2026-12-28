@@ -35,6 +35,7 @@
 | 配套 05 | [QUICKSTART.md](../QUICKSTART.md) | [快速启动指南](配套技术文档/配套05_快速启动指南_QUICKSTART.docx) |
 | 配套 06 | [REQUIREMENT_RESEARCH_GUIDE.md](../REQUIREMENT_RESEARCH_GUIDE.md) | [需求调研与角色建模实操手册](配套技术文档/配套06_需求调研与角色建模实操手册.docx) |
 | 配套 07 | [验收 README](../verification/README.md) · [联调记录](../verification/INTEGRATION.md) | [核心引擎与联调验收记录（含 7 张实测图）](配套技术文档/配套07_核心引擎与联调验收记录.docx) |
+| 配套 08 | [CODEX_O3_REDESIGN_PROMPT.md](../CODEX_O3_REDESIGN_PROMPT.md) | [Codex × OpenMRS O3 中文临床重构主控指令](配套技术文档/配套08_Codex_O3临床级重构主控指令.docx) |
 | 组长任务卡 | [TASK_ASSIGNMENT.md](../../TASK_ASSIGNMENT.md)（见各分支根目录） | `TASK_ASSIGNMENT.docx`（各分支独立维护） |
 
 ## 4 工程图目录说明

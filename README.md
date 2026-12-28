@@ -78,5 +78,5 @@
 - 数据库建表 SQL：[docs/schema.sql](./docs/schema.sql)
 - 早高峰演示种子数据：[docs/seed_demo.sql](./docs/seed_demo.sql)
 - 统一接口契约 v1.1：[docs/API_CONTRACT.md](./docs/API_CONTRACT.md)
-- Codex 主控启动提示词：[docs/CODEX_MASTER_PROMPT.md](./docs/CODEX_MASTER_PROMPT.md)
+- Codex 主控启动提示词：[docs/CODEX_MASTER_PROMPT.md](./docs/CODEX_MASTER_PROMPT.md) · **OpenMRS O3 中文临床重构指令**：[docs/CODEX_O3_REDESIGN_PROMPT.md](./docs/CODEX_O3_REDESIGN_PROMPT.md)
 - 八大实训文档交付体系（含规范 Word 版与高清工程图）：[docs/deliverables/README.md](./docs/deliverables/README.md)
