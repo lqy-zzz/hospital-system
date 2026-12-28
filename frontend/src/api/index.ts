@@ -37,6 +37,24 @@ export type DoctorQueueItem = {
   checkedInAt: string
 }
 export type DoctorSummary = { completed: number; waiting: number; remainQuota: number }
+export type CurrentConsultation = Pick<
+  DoctorQueueItem,
+  'id' | 'patientId' | 'patientName' | 'allergyTags' | 'scheduleId' | 'queueNumber'
+> & {
+  status: 'IN_CONSULT'
+  consultStart: string | null
+  record: {
+    chiefComplaint: string
+    presentIllness: string | null
+    diagnosis: string
+    advice: string | null
+  } | null
+}
+
+// 不传医生 ID。仅恢复服务端已保存的内容，失败时不得当作空闲。
+export function getCurrentConsultation() {
+  return get<CurrentConsultation | null>('/doctor/current-consultation')
+}
 export type Overview = {
   registrations: number
   revenue: number
@@ -55,6 +73,63 @@ export type Congestion = {
   waitMinutes: number
   hourlyLoadPercent: number
   level: 'LOW' | 'MEDIUM' | 'HIGH'
+  code?: string
+  deptType?: string
+  avgServiceMinutes?: number
+  sampledAt?: string
+  sampleCount?: number
+  sampleWindowSeconds?: number
+  recentSamples?: { sampledAt: string; queue: number }[]
+  forecastAvailable?: boolean
+  forecastNote?: string
+  movingAverage?: number | null
+  peakValleyFactor?: number | null
+  forecast?: ForecastPoint[]
+}
+export type ForecastPoint = {
+  hourOffset: number
+  label: string
+  predictedQueue: number
+  predictedWaitMinutes: number
+  predictedLoadPercent: number
+  predictedLevel: Congestion['level']
+}
+
+// 旧版只有实时负荷。不同窗口可能在短时间内产生多个样本，点数和跨度须同时达标。
+export function normalizeCongestion(row: Congestion) {
+  const recentSamples = row.recentSamples ?? []
+  const sampleWindowSeconds = row.sampleWindowSeconds ?? 0
+  const sampleCount = recentSamples.length
+  const forecast = row.forecast ?? []
+  const available =
+    row.forecastAvailable === true &&
+    sampleCount >= 3 &&
+    (row.sampleCount == null || row.sampleCount === sampleCount) &&
+    sampleWindowSeconds >= 20 &&
+    forecast.length === 2 &&
+    forecast.every(
+      (point, index) =>
+        point?.hourOffset === index + 1 &&
+        Number.isFinite(point.predictedQueue) &&
+        point.predictedQueue >= 0 &&
+        Number.isFinite(point.predictedWaitMinutes) &&
+        point.predictedWaitMinutes >= 0,
+    )
+  return {
+    ...row,
+    hourlyLoadPercent: Math.floor((row.waitMinutes * 100) / 60),
+    recentSamples,
+    sampleCount,
+    sampleWindowSeconds,
+    forecastAvailable: available,
+    forecastNote: available ? row.forecastNote : '样本不足，暂不预测',
+    forecast: available
+      ? forecast.map((point) => ({
+          ...point,
+          predictedLoadPercent: Math.floor((point.predictedWaitMinutes * 100) / 60),
+        }))
+      : [],
+  }
 }
 export type DailyRevenue = { day: string; bizType: 'REG' | 'RX' | 'EXAM'; amount: number }
 export type Drug = {
