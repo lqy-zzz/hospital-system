@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
@@ -13,11 +13,11 @@ import {
   UsersRound,
   Waypoints,
 } from 'lucide-react'
-import { get, post, type Catalog, type Plan } from '../../api'
+import { get, post, type Catalog, type Congestion, type Plan, type User } from '../../api'
 import Comparison from './Comparison'
 
 const demo = ['CT_CHEST', 'US_ABD', 'BLOOD_FAST', 'ECG']
-export default function Scheduling() {
+export default function Scheduling({ user }: { user: User }) {
   const [catalog, setCatalog] = useState<Catalog>()
   const [codes, setCodes] = useState<string[]>([])
   const [queues, setQueues] = useState<Record<number, number>>({})
@@ -25,49 +25,114 @@ export default function Scheduling() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [smart, setSmart] = useState(true)
-  async function calculate(examCodes: string[], queueOverrides: Record<number, number>) {
+  const [calculating, setCalculating] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [congestion, setCongestion] = useState<Congestion[]>([])
+  const revision = useRef(0)
+  const canPublish = ['ADMIN', 'DOCTOR', 'CASHIER'].includes(user.role)
+
+  async function load(publishedRoom?: number) {
+    revision.current++
     setBusy(true)
     setError('')
+    setCatalog(undefined)
+    setPlan(undefined)
+    setCongestion([])
     try {
-      const result = await post<Plan>('/scheduling/optimize', { examCodes, queueOverrides })
-      setPlan(result)
-      setSmart(true)
+      const data = await get<Catalog>('/scheduling/exam-items')
+      const initial = demo.filter((code) => data.items.some((i) => i.examCode === code))
+      if (!initial.length) initial.push(...data.items.map((i) => i.examCode))
+      setCatalog(data)
+      if (publishedRoom === undefined) {
+        setCodes(initial)
+        setQueues({})
+      } else {
+        setCodes((prev) => prev.filter((code) => data.items.some((item) => item.examCode === code)))
+        setQueues((prev) => {
+          const rest = { ...prev }
+          delete rest[publishedRoom]
+          return rest
+        })
+      }
+      if (!initial.length) setError('当前没有可用的检查项目')
+      if (publishedRoom !== undefined)
+        setCongestion(await get<Congestion[]>('/analytics/dept-congestion'))
     } catch (e) {
       setError((e as Error).message)
     } finally {
       setBusy(false)
     }
   }
-  async function load() {
-    setBusy(true)
-    setError('')
-    setCatalog(undefined)
-    setCodes([])
-    setPlan(undefined)
-    try {
-      const data = await get<Catalog>('/scheduling/exam-items')
-      const initial = demo.filter((code) => data.items.some((i) => i.examCode === code))
-      if (!initial.length) initial.push(...data.items.map((i) => i.examCode))
-      setCatalog(data)
-      setCodes(initial)
-      setQueues({})
-      if (!initial.length) {
-        setError('当前没有可用的检查项目，请联系管理员确认检查室状态。')
-        setBusy(false)
-        return
-      }
-      await calculate(initial, {})
-    } catch (e) {
-      setError((e as Error).message)
-      setBusy(false)
-    }
-  }
   useEffect(() => {
     void load()
   }, [])
-  function change(next: string[]) {
-    setCodes(next)
+  useEffect(() => {
+    const current = ++revision.current
+    if (!catalog || !codes.length) {
+      setCalculating(false)
+      return
+    }
+    const selected = new Set(
+      catalog.items.filter((item) => codes.includes(item.examCode)).map((item) => item.deptId),
+    )
+    const queueOverrides = Object.fromEntries(
+      Object.entries(queues).filter(([id]) => selected.has(Number(id))),
+    )
+    setCalculating(true)
+    const timer = window.setTimeout(async () => {
+      try {
+        const result = await post<Plan>('/scheduling/optimize', { examCodes: codes, queueOverrides })
+        if (current === revision.current) {
+          setPlan(result)
+          setSmart(true)
+        }
+      } catch (e) {
+        if (current === revision.current) setError((e as Error).message)
+      } finally {
+        if (current === revision.current) setCalculating(false)
+      }
+    }, 180)
+    return () => {
+      clearTimeout(timer)
+      revision.current++
+    }
+  }, [catalog, codes, queues])
+
+  function invalidate() {
+    revision.current++
+    setError('')
+    setNotice('')
     setPlan(undefined)
+  }
+  function change(next: string[]) {
+    invalidate()
+    setCodes(next)
+  }
+  function preview(id: number, value: number) {
+    invalidate()
+    setQueues((prev) => ({ ...prev, [id]: Math.max(0, Math.min(10000, Math.round(value))) }))
+  }
+  async function publish(id: number, name: string) {
+    const count = queues[id]
+    if (
+      count === undefined ||
+      !window.confirm('确认将' + name + '的实际排队人数更新为 ' + count + ' 人？')
+    )
+      return
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      await post('/scheduling/simulate-queue', { deptId: id, currentQueueCount: count })
+      setNotice(name + '实际队列已更新')
+      await load(id)
+    } catch (e) {
+      const message = (e as Error).message
+      await load(id)
+      setError((prior) => [message, prior].filter(Boolean).join('。'))
+    } finally {
+      setBusy(false)
+    }
   }
   function move(index: number, step: number) {
     const next = [...codes]
@@ -95,11 +160,19 @@ export default function Scheduling() {
           <h1>多项检查智能调度</h1>
           <p>根据医学前置条件、实时排队和楼层距离推荐检查顺序</p>
         </div>
-        <button className="outline-btn" disabled={busy} onClick={load}>
+        <button
+          className="outline-btn"
+          disabled={busy}
+          onClick={() => {
+            setNotice('')
+            void load()
+          }}
+        >
           <RefreshCw size={16} />
           重置演示
         </button>
       </div>
+      {notice && <p role="status">{notice}</p>}
       {error && <div role="alert">{error}</div>}
       <div className="columns">
         <fieldset disabled={busy} className="panel min-w-0">
@@ -147,40 +220,60 @@ export default function Scheduling() {
           </h2>
           <div className="rooms">
             {rooms.map((r) => (
-              <label key={r.id}>
-                {r.name}
-                <span>{r.floorNo}F</span>
+              <div key={r.id} className="space-y-2 border-t py-2">
+                <label>
+                  {r.name} · {r.floorNo}F
+                  <input
+                    type="number"
+                    aria-label={r.name + '排队人数'}
+                    min="0"
+                    max="10000"
+                    value={queues[r.id] ?? r.currentQueueCount}
+                    onChange={(e) => preview(r.id, Number(e.target.value))}
+                  />{' '}
+                  人
+                </label>
                 <input
-                  type="number"
-                  aria-label={r.name + '排队人数'}
+                  type="range"
+                  aria-label={r.name + '人数滑块'}
                   min="0"
-                  max="10000"
+                  max={Math.max(50, queues[r.id] ?? 0, r.currentQueueCount)}
                   value={queues[r.id] ?? r.currentQueueCount}
-                  onChange={(e) => {
-                    setQueues({
-                      ...queues,
-                      [r.id]: Math.max(0, Math.min(10000, Math.round(Number(e.target.value)))),
-                    })
-                    setPlan(undefined)
-                  }}
+                  onChange={(e) => preview(r.id, Number(e.target.value))}
+                  style={{ width: '100%' }}
                 />
-                人
-              </label>
+                <small>实际队列 {r.currentQueueCount} 人</small>
+                {canPublish && queues[r.id] !== undefined && queues[r.id] !== r.currentQueueCount && (
+                  <button className="outline-btn" onClick={() => publish(r.id, r.name)}>
+                    写入{r.name}实际队列
+                  </button>
+                )}
+              </div>
             ))}
           </div>
           <button
-            disabled={!codes.length || busy}
-            className="primary"
-            onClick={() =>
-              calculate(
-                codes,
-                Object.fromEntries(rooms.filter((r) => r.id in queues).map((r) => [r.id, queues[r.id]])),
-              )
-            }
+            disabled={!codes.length || busy || calculating}
+            className="outline-btn"
+            onClick={() => {
+              invalidate()
+              setQueues({ ...queues })
+            }}
           >
-            <Waypoints size={19} />
-            {busy ? '计算中…' : '生成智能路线'}
+            <Waypoints size={18} />
+            重新计算
           </button>
+          {congestion.length > 0 && (
+            <details className="mt-3">
+              <summary>看板实时队列</summary>
+              {congestion
+                .filter((row) => rooms.some((room) => room.id === row.deptId))
+                .map((row) => (
+                  <p key={row.deptId}>
+                    {row.name} · {row.queue} 人
+                  </p>
+                ))}
+            </details>
+          )}
           <details className="hint mt-4">
             <summary>查看医学依赖（{constraints?.length ?? 0} 条）</summary>
             {constraints?.map((d) => (
@@ -195,7 +288,7 @@ export default function Scheduling() {
           {!plan ? (
             <section className="panel empty">
               <Route size={36} />
-              {busy ? '正在计算…' : codes.length ? '参数已变更，请生成智能路线' : '请先选择检查项目'}
+              {busy || calculating ? '正在计算…' : codes.length ? '等待路线结果' : '请先选择检查项目'}
             </section>
           ) : (
             <>
