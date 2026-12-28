@@ -437,13 +437,32 @@ class WorkflowTest extends IntegrationTest {
                                 .path("allergyTags")
                                 .asString())
                 .isEqualTo("青霉素");
+        String current = "/doctor/current-consultation";
+        request(null, current, null, 401);
+        for (var other : List.of(admin, cashier, pharmacist, patient)) {
+            request(other, current, null, 403);
+        }
+        assertThat(request(doctor, current, null, 200).isNull()).isTrue();
         request(doctor, "/doctor/registrations/" + reg + "/call", "{}", 200);
+        request(doctor, "/doctor/registrations/" + reg + "/call", "{}", 409);
+        assertThat(request(login("dr_li"), current + "?doctorId=2", null, 200).isNull()).isTrue();
+        var active = request(doctor, current, null, 200);
+        assertThat(active.path("id").asLong()).isEqualTo(reg);
+        assertThat(active.path("status").asString()).isEqualTo("IN_CONSULT");
+        assertThat(active.path("patientName").asString()).isEqualTo("赵测试");
+        assertThat(active.path("allergyTags").asString()).isEqualTo("青霉素");
+        assertThat(active.path("record").isNull()).isTrue();
+        assertThat(active.toString()).doesNotContain("phone", "idCard", "emergencyNote");
+        assertThat(request(doctor, "/doctor/queue", null, 200).size()).isZero();
         String head = "{\"regId\":" + reg + ",";
         request(
                 doctor,
                 "/doctor/records",
                 head + "\"chiefComplaint\":\"测试\",\"diagnosis\":\"演示\"}",
                 200);
+        var resumed = request(login("dr_zhang"), current, null, 200);
+        assertThat(resumed.path("record").path("diagnosis").asString()).isEqualTo("演示");
+        assertThat(resumed.path("record").path("chiefComplaint").asString()).isEqualTo("测试");
         String rx = "/doctor/prescriptions";
         String item = "{\"drugId\":%d,\"qty\":%d,\"dosageUsage\":\"演示\"}";
         String items = head + "\"items\":[";
@@ -518,6 +537,8 @@ class WorkflowTest extends IntegrationTest {
         assertThat(route.get(3).path("endOffsetMin").asInt()).isEqualTo(117);
         assertThat(route.get(0).path("examCode").asString()).isEqualTo("ECG");
         request(doctor, "/doctor/registrations/" + reg + "/finish", "{}", 200);
+        assertThat(request(doctor, current, null, 200).isNull()).isTrue();
+        request(doctor, "/doctor/registrations/" + reg + "/finish", "{}", 409);
         var pending = request(cashier, "/billing/pending?patientId=1", null, 200);
         assertThat(pending.size()).isEqualTo(3);
         for (var b : pending)
