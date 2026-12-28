@@ -117,11 +117,15 @@ public class PatientServiceImpl implements PatientService {
         return tags == null || tags.isBlank() ? "" : tags.trim();
     }
 
-    /** 绝不保存明文证件号；已脱敏值保持原样，明文仅保留首尾各 4 位。 */
+    /**
+     * 统一规范化证件号：绝不保存或回显明文、半遮蔽内容。
+     * 仅完整脱敏格式（首尾各 4 位 + 中间全星号，或短值全星号）幂等保留；
+     * 其余输入一律按首尾各 4 位遮蔽，长度不超过 8 的值全部遮蔽。
+     * 建档、编辑写入前与详情、检索读取时共用本规则。
+     */
     private static String maskIdCard(String raw) {
         if (raw == null || raw.isBlank()) return null;
         var value = raw.trim();
-        if (value.contains("*")) return value;
         if (value.length() <= 8) return "*".repeat(value.length());
         return value.substring(0, 4)
                 + "*".repeat(value.length() - 8)
