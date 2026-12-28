@@ -71,8 +71,9 @@
 ## 6 核心文档索引
 
 - **系统流程与设计定稿方案（5 分钟汇报版）**：[Word 规范版](./docs/deliverables/00_SmartHIS系统流程与设计定稿方案.docx) · [在线阅读版](./docs/deliverables/00_SmartHIS系统流程与设计定稿方案.md)
+- **部署运维手册 & 答辩材料**：[07_部署运维手册.docx](./docs/deliverables/07_部署运维手册.docx) · [08_答辩材料_演讲稿与3分钟演示剧本.docx](./docs/deliverables/08_答辩材料_演讲稿与3分钟演示剧本.docx)
 - 需求调研与角色建模实操手册（已修正对齐 v1.1）：[docs/REQUIREMENT_RESEARCH_GUIDE.md](./docs/REQUIREMENT_RESEARCH_GUIDE.md)
-- [本地启动指南](./docs/QUICKSTART.md) · [门诊骨架与核心引擎验收记录](./docs/verification/README.md) · [联调回归记录](./docs/verification/INTEGRATION.md)
+- [本地启动指南](./docs/QUICKSTART.md) · [门诊骨架与全 9 页验收记录](./docs/verification/README.md) · [联调回归记录](./docs/verification/INTEGRATION.md)
 - 工程总宪法与 Codex 规则：[AGENTS.md](./AGENTS.md)
 - 数据库建表 SQL：[docs/schema.sql](./docs/schema.sql)
 - 早高峰演示种子数据：[docs/seed_demo.sql](./docs/seed_demo.sql)

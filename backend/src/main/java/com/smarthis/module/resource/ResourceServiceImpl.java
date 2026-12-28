@@ -45,6 +45,14 @@ public class ResourceServiceImpl implements ResourceService {
                 400,
                 "请填写有效科室信息");
         require(
+                departments.selectCount(
+                                new QueryWrapper<Department>()
+                                        .eq("code", input.code)
+                                        .ne(input.id != null, "id", input.id))
+                        == 0,
+                409,
+                "科室编码已存在");
+        require(
                 (input.avgServiceMinutes == null
                                 || input.avgServiceMinutes > 0 && input.avgServiceMinutes <= 1440)
                         && (input.currentQueueCount == null
@@ -61,24 +69,43 @@ public class ResourceServiceImpl implements ResourceService {
 
     @Override
     public List<DoctorSchedule> schedules(LocalDate date, Long deptId) {
-        return slots.selectList(
-                new QueryWrapper<DoctorSchedule>()
-                        .eq("work_date", date == null ? LocalDate.now() : date)
-                        .eq(deptId != null, "dept_id", deptId)
-                        .inSql(
-                                "dept_id",
-                                "select id from department where enabled=1 and"
-                                    + " dept_type='OUTPATIENT'")
-                        .exists(
-                                "select 1 from sys_user u where u.id=doctor_schedule.doctor_id and"
-                                    + " u.enabled=1 and u.role='DOCTOR' and"
-                                    + " u.dept_id=doctor_schedule.dept_id")
-                        .orderByAsc("id"));
+        var list =
+                slots.selectList(
+                        new QueryWrapper<DoctorSchedule>()
+                                .eq("work_date", date == null ? LocalDate.now() : date)
+                                .eq(deptId != null, "dept_id", deptId)
+                                .inSql(
+                                        "dept_id",
+                                        "select id from department where enabled=1 and"
+                                            + " dept_type='OUTPATIENT'")
+                                .exists(
+                                        "select 1 from sys_user u where u.id=doctor_schedule.doctor_id and"
+                                            + " u.enabled=1 and u.role='DOCTOR' and"
+                                            + " u.dept_id=doctor_schedule.dept_id")
+                                .orderByAsc("id"));
+        attachDoctorNames(list);
+        return list;
+    }
+
+    // 一次批量取回姓名，避免前端对非种子医生只能显示「医生 #id」
+    private void attachDoctorNames(List<DoctorSchedule> list) {
+        var ids =
+                list.stream()
+                        .map(slot -> slot.doctorId)
+                        .filter(Objects::nonNull)
+                        .distinct()
+                        .toList();
+        if (ids.isEmpty()) return;
+        var names =
+                users.selectBatchIds(ids).stream()
+                        .collect(java.util.stream.Collectors.toMap(u -> u.id, u -> u.realName));
+        list.forEach(slot -> slot.doctorName = names.get(slot.doctorId));
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public DoctorSchedule schedule(Slot input) {
+        require(input.totalQuota() <= 10000, 400, "总号源需为 1–10000 的整数");
         var doctor = found(users.selectById(input.doctorId()));
         require(
                 "DOCTOR".equals(doctor.role)
@@ -88,6 +115,15 @@ public class ResourceServiceImpl implements ResourceService {
                 "医生与科室不匹配");
         var department = found(departments.selectById(input.deptId()));
         require(department.enabled && "OUTPATIENT".equals(department.deptType), 409, "请选择开放的门诊科室");
+        require(
+                slots.selectCount(
+                                new QueryWrapper<DoctorSchedule>()
+                                        .eq("doctor_id", input.doctorId())
+                                        .eq("work_date", input.workDate())
+                                        .eq("time_slot", input.timeSlot()))
+                        == 0,
+                409,
+                "该医生同日同时段已有排班，请调整日期或时段后重新提交");
         var slot = new DoctorSchedule();
         slot.doctorId = input.doctorId();
         slot.deptId = input.deptId();
@@ -96,6 +132,8 @@ public class ResourceServiceImpl implements ResourceService {
         slot.totalQuota = slot.remainQuota = input.totalQuota();
         slot.regFee = input.regFee();
         slots.insert(slot);
-        return slots.selectById(slot.id);
+        var created = slots.selectById(slot.id);
+        created.doctorName = doctor.realName;
+        return created;
     }
 }

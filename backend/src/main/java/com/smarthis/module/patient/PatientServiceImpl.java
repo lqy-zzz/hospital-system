@@ -37,21 +37,36 @@ public class PatientServiceImpl implements PatientService {
     }
 
     @Override
-    public List<PatientProfile> search(String keyword) {
+    public List<Summary> search(String keyword) {
         var query = new QueryWrapper<PatientProfile>();
-        if (!keyword.isBlank())
-            query.like("name", keyword)
+        if (keyword != null && !keyword.isBlank()) {
+            var text = keyword.trim();
+            query.like("name", text)
                     .or()
-                    .like("patient_no", keyword)
+                    .like("patient_no", text)
                     .or()
-                    .like("phone", keyword);
-        return patients.selectList(query.orderByAsc("id"));
+                    .like("phone", text);
+        }
+        return patients.selectList(query.orderByAsc("id")).stream()
+                .map(
+                        p ->
+                                new Summary(
+                                        p.id,
+                                        p.patientNo,
+                                        p.name,
+                                        p.gender,
+                                        p.birthDate,
+                                        p.phone,
+                                        maskIdCard(p.idCardMasked),
+                                        normalizeTags(p.allergyTags)))
+                .toList();
     }
 
     @Override
     public PatientProfile detail(long id) {
         var p = found(patients.selectById(id));
         if (Actor.is("PATIENT")) require(Objects.equals(p.userId, Actor.id()), 403, "仅限本人");
+        p.idCardMasked = maskIdCard(p.idCardMasked);
         return p;
     }
 
@@ -91,9 +106,29 @@ public class PatientServiceImpl implements PatientService {
         p.gender = input.gender();
         p.birthDate = input.birthDate();
         p.phone = input.phone();
-        p.allergyTags = input.allergyTags();
+        p.allergyTags = normalizeTags(input.allergyTags());
         p.bloodType = input.bloodType();
         p.emergencyNote = input.emergencyNote();
+        p.idCardMasked = maskIdCard(input.idCardMasked());
         return p;
+    }
+
+    private static String normalizeTags(String tags) {
+        return tags == null || tags.isBlank() ? "" : tags.trim();
+    }
+
+    /**
+     * 统一规范化证件号：绝不保存或回显明文、半遮蔽内容。
+     * 仅完整脱敏格式（首尾各 4 位 + 中间全星号，或短值全星号）幂等保留；
+     * 其余输入一律按首尾各 4 位遮蔽，长度不超过 8 的值全部遮蔽。
+     * 建档、编辑写入前与详情、检索读取时共用本规则。
+     */
+    private static String maskIdCard(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        var value = raw.trim();
+        if (value.length() <= 8) return "*".repeat(value.length());
+        return value.substring(0, 4)
+                + "*".repeat(value.length() - 8)
+                + value.substring(value.length() - 4);
     }
 }

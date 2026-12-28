@@ -2,31 +2,53 @@ package com.smarthis.module.analytics;
 
 import static com.smarthis.common.BusinessException.*;
 
-import com.smarthis.common.*;
+import com.smarthis.module.pharmacy.DrugMapper;
+import com.smarthis.module.resource.Department;
+import com.smarthis.module.resource.DepartmentMapper;
+import com.smarthis.module.resource.DoctorScheduleMapper;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
+import java.math.RoundingMode;
+import java.time.*;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class AnalyticsServiceImpl implements AnalyticsService {
-    private final AnalyticsMapper stats;
+    private static final Map<String, Integer> RUSH_HOUR_QUEUES =
+            Map.of(
+                    "INTERNAL", 8,
+                    "CARDIO", 5,
+                    "LAB_FAST", 6,
+                    "US_ABD", 12,
+                    "CT_ROOM", 18,
+                    "ECG_ROOM", 1,
+                    "PHARMACY", 7,
+                    "CASHIER", 4);
+    private static final Duration SAMPLE_WINDOW = Duration.ofMinutes(20);
+    private static final Duration MINIMUM_SAMPLE_SPAN = Duration.ofSeconds(20);
+    private static final Duration SAMPLE_INTERVAL = Duration.ofSeconds(10);
+    private static final int MINIMUM_SAMPLE_COUNT = 3;
+    private static final int MAXIMUM_SAMPLE_COUNT = 12;
+
+    private final AnalyticsMapper revenueStats;
     private final JdbcClient db;
-    private final com.smarthis.module.resource.DepartmentMapper departments;
-    private final com.smarthis.module.resource.DoctorScheduleMapper slots;
-    private final com.smarthis.module.pharmacy.DrugMapper drugs;
+    private final DepartmentMapper departments;
+    private final DoctorScheduleMapper slots;
+    private final DrugMapper drugs;
+    private final Map<Long, ArrayDeque<SampledQueue>> queueSamples = new ConcurrentHashMap<>();
 
     public AnalyticsServiceImpl(
-            AnalyticsMapper stats,
+            AnalyticsMapper revenueStats,
             JdbcClient db,
-            com.smarthis.module.resource.DepartmentMapper departments,
-            com.smarthis.module.resource.DoctorScheduleMapper slots,
-            com.smarthis.module.pharmacy.DrugMapper drugs) {
-        this.stats = stats;
+            DepartmentMapper departments,
+            DoctorScheduleMapper slots,
+            DrugMapper drugs) {
+        this.revenueStats = revenueStats;
         this.db = db;
         this.departments = departments;
         this.slots = slots;
@@ -35,63 +57,235 @@ public class AnalyticsServiceImpl implements AnalyticsService {
 
     @Override
     public Overview overview() {
-        return new Overview(
+        long registrations =
                 db.sql(
                                 "select count(*) from registration where created_at>=CURRENT_DATE"
                                         + " and status <> 'CANCELLED'")
                         .query(Long.class)
-                        .single(),
+                        .single();
+        BigDecimal revenue =
                 db.sql(
                                 "select coalesce(sum(amount),0) from billing_record where"
-                                        + " paid_at>=CURRENT_DATE and status='PAID'")
+                                        + " paid_at>=CURRENT_DATE and paid_at<? and status='PAID'")
+                        .param(LocalDate.now().plusDays(1))
                         .query(BigDecimal.class)
-                        .single(),
+                        .single();
+        long blocked =
                 db.sql(
                                 "select count(*) from prescription where created_at>=CURRENT_DATE"
                                         + " and audit_status='BLOCK'")
                         .query(Long.class)
-                        .single(),
+                        .single();
+        long warned =
                 db.sql(
-                                "select coalesce(avg(saved_minutes),0) from exam_order where"
-                                        + " created_at>=CURRENT_DATE")
-                        .query(BigDecimal.class)
-                        .single(),
-                db.sql("select count(*) from drug where stock_qty <= safety_stock and enabled=1")
+                                "select count(*) from prescription where created_at>=CURRENT_DATE"
+                                        + " and audit_status='WARN'")
                         .query(Long.class)
-                        .single());
+                        .single();
+        long totalSavedMinutes =
+                db.sql(
+                                "select coalesce(sum(saved_minutes),0) from exam_order where"
+                                        + " created_at>=CURRENT_DATE")
+                        .query(Long.class)
+                        .single();
+        BigDecimal averageSavedMinutes =
+                decimal(
+                                db.sql(
+                                                "select coalesce(avg(saved_minutes),0) from exam_order"
+                                                        + " where created_at>=CURRENT_DATE")
+                                        .query(BigDecimal.class)
+                                        .single())
+                        .setScale(1, RoundingMode.HALF_UP);
+        long lowStock =
+                db.sql(
+                                "select count(*) from drug where stock_qty <= safety_stock and"
+                                        + " enabled=1")
+                        .query(Long.class)
+                        .single();
+        return new Overview(
+                registrations,
+                decimal(revenue).setScale(2, RoundingMode.HALF_UP),
+                blocked,
+                warned,
+                totalSavedMinutes,
+                averageSavedMinutes,
+                lowStock,
+                LocalDateTime.now());
     }
 
     @Override
     public List<Congestion> congestion() {
+        Instant sampledAt = Instant.now();
         return departments.selectList(null).stream()
-                .filter(d -> d.enabled)
-                .map(
-                        d -> {
-                            int minutes = d.currentQueueCount * d.avgServiceMinutes;
-                            return new Congestion(
-                                    d.id,
-                                    d.name,
-                                    d.currentQueueCount,
-                                    minutes,
-                                    minutes * 100 / 60,
-                                    minutes >= 60 ? "HIGH" : minutes >= 30 ? "MEDIUM" : "LOW");
-                        })
+                .filter(d -> Boolean.TRUE.equals(d.enabled))
+                .map(d -> buildCongestion(d, sampledAt))
                 .toList();
+    }
+
+    private Congestion buildCongestion(Department department, Instant sampledAt) {
+        int queue = Math.max(0, department.currentQueueCount);
+        int avgMinutes = Math.max(1, department.avgServiceMinutes);
+        int waitMinutes = queue * avgMinutes;
+        int load = loadPercent(waitMinutes);
+        List<SampledQueue> samples = recordSample(department.id, queue, sampledAt);
+        Forecast forecast = forecast(avgMinutes, samples);
+        return new Congestion(
+                department.id,
+                department.code,
+                department.name,
+                department.deptType,
+                avgMinutes,
+                queue,
+                waitMinutes,
+                load,
+                level(waitMinutes),
+                sampledAt.atZone(ZoneId.systemDefault()).toLocalTime(),
+                forecast.available(),
+                forecast.note(),
+                samples.size(),
+                forecast.sampleWindowSeconds(),
+                forecast.movingAverage(),
+                forecast.peakValleyFactor(),
+                samples.stream()
+                        .map(
+                                sample ->
+                                        new QueueSample(
+                                                sample.sampledAt()
+                                                        .atZone(ZoneId.systemDefault())
+                                                        .toLocalTime(),
+                                                sample.queue()))
+                        .toList(),
+                forecast.points());
+    }
+
+    private Forecast forecast(int avgMinutes, List<SampledQueue> samples) {
+        long windowSeconds =
+                samples.size() < 2
+                        ? 0
+                        : Duration.between(
+                                                samples.getFirst().sampledAt(),
+                                                samples.getLast().sampledAt())
+                                        .toSeconds();
+        if (samples.size() < MINIMUM_SAMPLE_COUNT) {
+            return new Forecast(
+                    false,
+                    "真实队列样本 "
+                            + samples.size()
+                            + "/"
+                            + MINIMUM_SAMPLE_COUNT
+                            + "，仍在采样，暂不预测；当前队列不会冒充预测值。",
+                    windowSeconds,
+                    null,
+                    null,
+                    List.of());
+        }
+        if (windowSeconds < MINIMUM_SAMPLE_SPAN.toSeconds()) {
+            return new Forecast(
+                    false,
+                    "采样窗口仅 "
+                            + windowSeconds
+                            + " 秒，尚未达到 "
+                            + MINIMUM_SAMPLE_SPAN.toSeconds()
+                            + " 秒，暂不预测。",
+                    windowSeconds,
+                    null,
+                    null,
+                    List.of());
+        }
+
+        double sum = samples.stream().mapToDouble(SampledQueue::queue).sum();
+        double movingAverage = sum / samples.size();
+        double maximum = samples.stream().mapToInt(SampledQueue::queue).max().orElse(0);
+        double rawPeakValley = (maximum + 1) / (movingAverage + 1);
+        double peakValley = clamp(rawPeakValley, 0.5, 3.0);
+        double rawHourlyTrend =
+                (samples.getLast().queue() - samples.getFirst().queue())
+                        * 3600.0
+                        / windowSeconds;
+        double hourlyTrendCap = Math.max(2, movingAverage * 0.35);
+        double hourlyTrend = clamp(rawHourlyTrend, -hourlyTrendCap, hourlyTrendCap);
+        int firstQueue =
+                (int)
+                        Math.max(
+                                0,
+                                Math.round(
+                                        samples.getLast().queue() * 0.55
+                                                + movingAverage * 0.45
+                                                + hourlyTrend));
+        int secondQueue =
+                (int)
+                        Math.max(
+                                0,
+                                Math.round(
+                                        samples.getLast().queue() * 0.35
+                                                + movingAverage * 0.65
+                                                + hourlyTrend * 0.5));
+        List<ForecastPoint> points =
+                List.of(
+                        point(1, firstQueue, avgMinutes),
+                        point(2, secondQueue, avgMinutes));
+        return new Forecast(
+                true,
+                "基于近 20 分钟 "
+                        + samples.size()
+                        + " 个真实队列样本（同一 10 秒区间合并为 1 点），采用滑动平均与线性趋势外推；未纳入突发停诊、"
+                        + "政策调整或极端事件。",
+                windowSeconds,
+                decimal(movingAverage),
+                decimal(peakValley),
+                points);
+    }
+
+    private ForecastPoint point(int hourOffset, int queue, int avgMinutes) {
+        int wait = queue * avgMinutes;
+        int load = loadPercent(wait);
+        return new ForecastPoint(
+                hourOffset,
+                hourOffset + " 小时后",
+                queue,
+                wait,
+                load,
+                level(wait));
+    }
+
+    private List<SampledQueue> recordSample(long deptId, int queue, Instant sampledAt) {
+        ArrayDeque<SampledQueue> history = queueSamples.computeIfAbsent(deptId, key -> new ArrayDeque<>());
+        synchronized (history) {
+            Instant cutoff = sampledAt.minus(SAMPLE_WINDOW);
+            while (!history.isEmpty() && history.getFirst().sampledAt().isBefore(cutoff)) {
+                history.removeFirst();
+            }
+            SampledQueue last = history.peekLast();
+            if (last != null
+                    && Duration.between(last.sampledAt(), sampledAt)
+                                    .compareTo(SAMPLE_INTERVAL)
+                            < 0) {
+                // 多窗口在同一采样区间内读取时合并：保留区间起点，以最新队列值覆盖该点。
+                history.removeLast();
+                history.addLast(new SampledQueue(last.sampledAt(), queue));
+            } else {
+                history.addLast(new SampledQueue(sampledAt, queue));
+            }
+            while (history.size() > MAXIMUM_SAMPLE_COUNT) history.removeFirst();
+            return new ArrayList<>(history);
+        }
     }
 
     @Override
     public List<DailyRevenue> revenue() {
-        return stats.revenue(LocalDate.now().minusDays(6));
+        LocalDate today = LocalDate.now();
+        return revenueStats.revenue(today.minusDays(6), today.plusDays(1));
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public String reset() {
-        int[] queues = {8, 5, 6, 12, 18, 1, 7, 4};
-        for (int i = 0; i < queues.length; i++) {
+        for (var entry : RUSH_HOUR_QUEUES.entrySet()) {
             changed(
-                    db.sql("update department set current_queue_count=? where id=?")
-                            .params(queues[i], i + 1)
+                    db.sql(
+                                    "update department set current_queue_count=? where code=? and"
+                                            + " enabled=1")
+                            .params(entry.getValue(), entry.getKey())
                             .update());
         }
         var ibuprofen = found(drugs.selectById(7));
@@ -109,6 +303,39 @@ public class AnalyticsServiceImpl implements AnalyticsService {
                                     + " and version=?")
                         .param(slot.version)
                         .update());
-        return "已恢复演示排队人数、最后一个号源和布洛芬库存，保留业务记录";
+        queueSamples.clear();
+        return "早高峰演示场景已重置：科室排队、3 号排班余量和布洛芬库存已恢复；业务记录与患者档案保持不变";
     }
+
+    private static int loadPercent(int waitMinutes) {
+        return Math.floorDiv(waitMinutes * 100, 60);
+    }
+
+    private static String level(int waitMinutes) {
+        if (waitMinutes >= 60) return "HIGH";
+        if (waitMinutes >= 30) return "MEDIUM";
+        return "LOW";
+    }
+
+    private static double clamp(double value, double minimum, double maximum) {
+        return Math.max(minimum, Math.min(maximum, value));
+    }
+
+    private static BigDecimal decimal(BigDecimal value) {
+        return value == null ? BigDecimal.ZERO : value;
+    }
+
+    private static BigDecimal decimal(double value) {
+        return BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private record SampledQueue(Instant sampledAt, int queue) {}
+
+    private record Forecast(
+            boolean available,
+            String note,
+            long sampleWindowSeconds,
+            BigDecimal movingAverage,
+            BigDecimal peakValleyFactor,
+            List<ForecastPoint> points) {}
 }

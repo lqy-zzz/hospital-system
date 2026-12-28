@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import {
   ArrowRight,
   Eye,
@@ -28,12 +28,28 @@ export default function Login({ onLogin }: { onLogin: (user: User) => void }) {
   const [visible, setVisible] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // 返回登录页说明旧会话已结束，清除上一账号的档案绑定，避免挂号页沿用旧数据。
+  useEffect(() => {
+    sessionStorage.removeItem('his.patientId')
+    window.dispatchEvent(
+      new CustomEvent('his:profile-change', { detail: { userId: null, patientId: null } }),
+    )
+  }, [])
   async function submit(e: FormEvent) {
     e.preventDefault()
     setBusy(true)
+    setError('')
     try {
       const session = await post<Session>('/auth/login', { username, password })
       sessionStorage.setItem('his.token', session.token)
+      const patientId = session.user.patientId
+      if (patientId == null) sessionStorage.removeItem('his.patientId')
+      else sessionStorage.setItem('his.patientId', String(patientId))
+      window.dispatchEvent(
+        new CustomEvent('his:profile-change', {
+          detail: { userId: session.user.id, patientId, reason: 'login' },
+        }),
+      )
       onLogin(session.user)
     } catch (e) {
       setError((e as Error).message)
