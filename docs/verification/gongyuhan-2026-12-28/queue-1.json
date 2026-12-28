@@ -1,0 +1,14 @@
+{
+  "registration": 1,
+  "bill": 1,
+  "amount": 15,
+  "before": [],
+  "after": [
+    {
+      "id": 1,
+      "scheduleId": 1,
+      "status": "WAITING",
+      "queueNumber": 19
+    }
+  ]
+}
