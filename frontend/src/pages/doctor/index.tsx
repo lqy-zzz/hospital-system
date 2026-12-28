@@ -69,6 +69,8 @@ export default function DoctorPage({ user }: { user: User }) {
   const orderRef = useRef<number | null>(null)
   // 接诊查询序号：并发/迟到响应只允许最后一次结果落地，旧响应直接丢弃。
   const loadSeqRef = useRef(0)
+  // 病历是否存在尚未保存的本地修改；同一挂号刷新时保留，切换/结束接诊时清空。
+  const recordDirtyRef = useRef(false)
 
   function applyCurrent(item: DoctorQueueItem | null) {
     currentRegIdRef.current = item?.id ?? null
@@ -114,6 +116,7 @@ export default function DoctorPage({ user }: { user: User }) {
     setDiagnosis('')
     setAdvice('')
     setRecordSaved(false)
+    recordDirtyRef.current = false
     setLines([])
     setAuditPreview(null)
     setRxResult(null)
@@ -207,7 +210,9 @@ export default function DoctorPage({ user }: { user: User }) {
       resetPatientDraft()
     }
     applyCurrent(item)
-    if (c.record) {
+    if (recordDirtyRef.current) {
+      // 同一挂号下已有未保存修改：保留本地病历草稿，队列/过敏标签照常刷新，不被服务端回填覆盖。
+    } else if (c.record) {
       setChiefComplaint(c.record.chiefComplaint ?? '')
       setPresentIllness(c.record.presentIllness ?? '')
       setDiagnosis(c.record.diagnosis ?? '')
@@ -327,6 +332,7 @@ export default function DoctorPage({ user }: { user: User }) {
         advice,
       })
       setRecordSaved(true)
+      recordDirtyRef.current = false
     } catch (e) {
       if (e instanceof ApiError && e.code === 409) {
         setError(e.message)
@@ -586,7 +592,7 @@ export default function DoctorPage({ user }: { user: User }) {
                   <input
                     className="control mt-2 w-full"
                     value={chiefComplaint}
-                    onChange={(e) => setChiefComplaint(e.target.value)}
+                    onChange={(e) => { setChiefComplaint(e.target.value); recordDirtyRef.current = true }}
                     placeholder="患者主要就诊原因"
                   />
                 </label>
@@ -596,7 +602,7 @@ export default function DoctorPage({ user }: { user: User }) {
                     className="control mt-2 w-full"
                     rows={3}
                     value={presentIllness}
-                    onChange={(e) => setPresentIllness(e.target.value)}
+                    onChange={(e) => { setPresentIllness(e.target.value); recordDirtyRef.current = true }}
                   />
                 </label>
                 <label className="block mt-3">
@@ -604,7 +610,7 @@ export default function DoctorPage({ user }: { user: User }) {
                   <input
                     className="control mt-2 w-full"
                     value={diagnosis}
-                    onChange={(e) => setDiagnosis(e.target.value)}
+                    onChange={(e) => { setDiagnosis(e.target.value); recordDirtyRef.current = true }}
                     placeholder="初步诊断结论"
                   />
                 </label>
@@ -613,7 +619,7 @@ export default function DoctorPage({ user }: { user: User }) {
                   <input
                     className="control mt-2 w-full"
                     value={advice}
-                    onChange={(e) => setAdvice(e.target.value)}
+                    onChange={(e) => { setAdvice(e.target.value); recordDirtyRef.current = true }}
                   />
                 </label>
                 <button className="primary mt-4" onClick={saveRecord} disabled={!chiefComplaint || !diagnosis}>
