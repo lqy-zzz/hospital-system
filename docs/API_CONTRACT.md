@@ -84,14 +84,17 @@
 
 以下路径以 `/api/v1` 为前缀。示例只展示 `data` 中的相关字段。共享函数和类型见 [frontend/src/api/index.ts](../frontend/src/api/index.ts)，页面调用时省略前缀。
 
+**数值输入**　ID、药品数量、排队人数等整数参数请使用整数字面量。带小数点或指数的 JSON 数字传入整数参数时返回 400，不截断后执行。金额按原有十进制规则处理。试算覆盖和发布队列均接受 0 至 10000 人，0 表示无人排队。请求缺少人数时不得写入默认值。
+
 ### 7.1 登录、刷新和患者档案
 
 `POST /auth/login` 返回的 `data.user` 和 `GET /auth/me` 返回的 `data` 采用相同的用户结构。登录仍返回顶层 `token` 和 `patientId`，兼容旧调用。以下为种子患者刷新后的字段节选。
 
 ```json
-{"id":6,"username":"patient1","realName":"赵测试","role":"PATIENT","patientId":1}
+{"id":6,"username":"patient1","realName":"赵测试","role":"PATIENT","patientId":1,"onDutyStatus":"OFF_DUTY"}
 ```
 
+- `onDutyStatus` 是当前账号的打卡状态。医生工作站初始化或重新进入时从 `GET /auth/me` 读取最新值。仅医生可向 `POST /doctor/duty-status` 提交 `{"onDutyStatus":"PAUSED"}`，可选值为 `ON_DUTY`、`PAUSED`、`OFF_DUTY`。打卡成功后按响应刷新按钮，暂停或离岗时不得叫号。若另一窗口改变了状态，叫号返回 409 后重查打卡状态和队列。
 - `id` 是账号 ID，`patientId` 是该账号关联的档案 ID。员工和未绑定档案的账号返回 `patientId: null`。患者端缺少绑定时提示核对档案并停止挂号，不能用账号 ID 代替。员工代挂须先按权限检索并选定档案。
 - 患者只能读写本人档案。收费员可以检索与建档，不能读取详情、修改档案或读取历史。管理员与医生可以读取和修改。用户列表与新增员工响应不承诺会话专用字段。
 - `PUT /patients/{id}` 要求 `name`、`gender`，性别取 `MALE`、`FEMALE` 或 `OTHER`。过敏标签可用中英文逗号分隔，传空字符串清空。保存后重新查询队列并重新审方，不能沿用旧结果。
@@ -110,7 +113,7 @@ async function saveMyProfile(update: PatientUpdate) {
 
 1. `POST /registrations` 传入 `{"patientId":1,"scheduleId":1}`。成功后挂号为 `WAITING`，生成一笔 `REG/UNPAID`。待缴窗口可见，医生此时不能叫号。
 2. 从 `GET /billing/pending` 获取账单 ID。向 `POST /billing/{billId}/pay` 提交 `{"payMethod":"MOCK_CASH"}`。只模拟实训支付。挂号费支付后，当天对应医生才看得到这条待诊记录。1 号排班对应 `dr_zhang`，3 号排班对应 `dr_li`。
-3. `GET /doctor/queue` 返回 `DoctorQueueItem[]`，按排班和队列号排序。保留原挂号字段，新增 `patientName` 与 `allergyTags`。档案缺失时这两项为 `null`。未记录标签不能视为已确认无过敏。队列不附带电话和证件信息。
+3. `GET /doctor/queue` 返回 `DoctorQueueItem[]`，按排班和队列号排序。保留原挂号字段，新增 `patientName` 与 `allergyTags`。档案缺失时这两项为 `null`。标签为 null、空串或仅有空格时高亮「未采集」，请当面核实后补录。缺失标签本身不触发 422，预检 PASS 也不表示已确认无过敏。队列不附带电话和证件信息。
 4. `GET /doctor/summary` 中 `completed` 为今日已完诊数，`waiting` 使用上述待诊条件，`remainQuota` 为该医生今日所有开放排班余号之和。叫号要求医生为 `ON_DUTY`，使用挂号 ID 调用 `POST /doctor/registrations/{regId}/call`。
 5. 退号仅适用于待诊挂号。未付退号后原账单不再出现在待缴列表，旧账单不可支付。已付退号后账单为 `REFUNDED`。重复退号不能再次回补号源。
 
@@ -157,10 +160,10 @@ async function saveMyProfile(update: PatientUpdate) {
 | `blocked` | 当日创建且 `audit_status=BLOCK` 的正式处方数，同一处方命中多条规则仍只计一次 |
 | `averageSavedMinutes` | 当日创建的检查单按 `saved_minutes` 计算平均，含待付单。仅试算不参与，空集为 0 |
 | `lowStock` | 当前启用且库存小于或等于安全库存的药品种数 |
-| `queue`、`waitMinutes`、`hourlyLoadPercent`、`level` | 科室当前人数、人数乘平均服务分钟数、等待分钟数乘 100 除以 60 取整、当前负荷等级。满 60 分钟为 HIGH，满 30 分钟为 MEDIUM，其余为 LOW |
+| `queue`、`waitMinutes`、`hourlyLoadPercent`、`level` | 科室当前人数、人数乘平均服务分钟数、等待分钟数乘 100 除以 60 向下取整、当前负荷等级。满 60 分钟为 HIGH，满 30 分钟为 MEDIUM，其余为 LOW |
 | `day`、`bizType`、`amount` | 管理员查看最近七个自然日按支付日期和 REG、RX、EXAM 分组的实收。前端按日期和类别补零 |
 
-**后续字段约定**　当前概览尚未返回预警数和累计省时。预警数按当日正式处方最终状态 `WARN` 计数，累计省时与平均值取同一检查单集合求和。暂缺字段显示「暂无数据」。分时挂号量可按挂号创建时间分桶，不能当成历史队列长度。当前科室表只保存即时快照，分时队列应使用真实采样并标注采样窗口。样本不足时不提供预测，新增存储需组长统一评审。
+**后续字段约定**　主干 `6c23b04` 尚未返回预警数和累计省时。共享 `Overview` 兼容看板分支拟新增的可选字段 `warned`、`totalSavedMinutes`、`generatedAt`（本地 ISO 日期时间）。预警数按当日正式处方最终状态 `WARN` 计数，累计省时与平均值取同一检查单集合求和。暂缺字段显示「暂无数据」。分时挂号量可按挂号创建时间分桶，不能当成历史队列长度。当前科室表只保存即时快照，分时队列应使用真实采样并标注采样窗口。样本不足时不提供预测，新增存储需组长统一评审。
 
 管理员重置只恢复种子队列、3 号排班余量和布洛芬库存，保留业务记录。不会重设过敏标签或排班日期。连续演示按前后增量核账。
 
