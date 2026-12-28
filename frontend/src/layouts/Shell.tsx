@@ -1,4 +1,4 @@
-import { useState, lazy, Suspense } from 'react'
+import { Component, useState, lazy, Suspense, type ReactNode } from 'react'
 import {
   CalendarDays,
   ChartNoAxesCombined,
@@ -22,8 +22,8 @@ import Registration from '../pages/registration'
 import Doctor from '../pages/doctor'
 import Billing from '../pages/billing'
 import Pharmacy from '../pages/pharmacy'
-import Analytics from '../pages/analytics'
 
+const Analytics = lazy(() => import('../pages/analytics'))
 const Scheduling = lazy(() => import('../pages/scheduling'))
 const Audit = lazy(() => import('../pages/audit'))
 const roles: Record<Role, string> = {
@@ -48,6 +48,28 @@ const menu = [
   { name: '药房管理', icon: Pill, page: Pharmacy, roles: ['ADMIN', 'PHARMACIST'] },
   { name: '运营看板', icon: ChartNoAxesCombined, page: Analytics, roles: ['ADMIN', 'DOCTOR'] },
 ]
+
+// 分包加载失败时保留导航与退出入口，切换菜单后重置当前页的错误状态。
+class PageBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children
+    return (
+      <section className="panel">
+        <p role="alert">当前页面加载失败，请检查网络并刷新，或切换到其他页面。</p>
+        <button className="outline-btn mt-4" onClick={() => window.location.reload()}>
+          刷新页面
+        </button>
+      </section>
+    )
+  }
+}
+
 export default function Shell({ user, logout }: { user: User; logout: () => void }) {
   const [active, select] = useState(menu[0])
   const [open, expand] = useState(false)
@@ -106,9 +128,11 @@ export default function Shell({ user, logout }: { user: User; logout: () => void
           </button>
         </header>
         <main className="content">
-          <Suspense fallback={<p>正在加载…</p>}>
-            <Page user={user} />
-          </Suspense>
+          <PageBoundary key={active.name}>
+            <Suspense fallback={<p>正在加载…</p>}>
+              <Page user={user} />
+            </Suspense>
+          </PageBoundary>
         </main>
       </div>
     </div>
