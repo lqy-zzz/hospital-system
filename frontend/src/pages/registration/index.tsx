@@ -1,11 +1,951 @@
-import { Pending } from '../../layouts/Pending'
+import { useEffect, useState } from 'react'
+import {
+  CalendarDays,
+  CheckCircle2,
+  ClipboardPlus,
+  Clock3,
+  Plus,
+  ReceiptText,
+  RefreshCw,
+  Search,
+  Ticket,
+  UserRound,
+  UsersRound,
+  WalletCards,
+  XCircle,
+} from 'lucide-react'
+import { ApiError, get, post, type Patient, type User } from '../../api'
 
-export default function Page() {
+type Dept = {
+  id: number
+  code: string
+  name: string
+  deptType: 'OUTPATIENT' | 'EXAM' | 'PHARMACY' | 'CASHIER'
+  building: string
+  floorNo: number
+  zoneIndex: number
+  avgServiceMinutes: number
+  currentQueueCount: number
+  enabled: boolean
+}
+
+type Slot = {
+  id: number
+  doctorId: number
+  deptId: number
+  workDate: string
+  timeSlot: 'AM' | 'PM' | 'NIGHT'
+  totalQuota: number
+  remainQuota: number
+  regFee: number
+  status: 'OPEN' | 'FULL' | 'CLOSED'
+  version: number
+  doctorName?: string | null
+}
+
+type Reg = {
+  id: number
+  regNo: string
+  patientId: number
+  scheduleId: number
+  deptId: number
+  doctorId: number
+  queueNumber: number
+  regFee: number
+  status: 'WAITING' | 'IN_CONSULT' | 'COMPLETED' | 'CANCELLED'
+  checkedInAt: string | null
+  createdAt: string
+  workDate?: string | null
+  timeSlot?: Slot['timeSlot'] | null
+  doctorName?: string | null
+}
+
+type StaffUser = {
+  id: number
+  realName: string
+  role: string
+  deptId: number | null
+  enabled: boolean
+}
+
+type UserPage = { total: number; records: StaffUser[] }
+
+type PendingBill = { id: number; bizType: string; bizId: number; amount: number }
+
+const deptTypes: Record<Dept['deptType'], string> = {
+  OUTPATIENT: '门诊科室',
+  EXAM: '检查室',
+  PHARMACY: '药房',
+  CASHIER: '收费窗口',
+}
+const slotNames: Record<Slot['timeSlot'], string> = {
+  AM: '上午',
+  PM: '下午',
+  NIGHT: '夜诊',
+}
+const regStatus: Record<Reg['status'], string> = {
+  WAITING: '待诊',
+  IN_CONSULT: '接诊中',
+  COMPLETED: '已完诊',
+  CANCELLED: '已退号',
+}
+// 仅用于演示种子账号的姓名展示；其余医生显示编号，不臆造姓名。
+const demoDoctors: Record<number, string> = {
+  2: '张明远医生',
+  3: '李清岚医生',
+}
+
+function localToday() {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+    now.getDate(),
+  ).padStart(2, '0')}`
+}
+
+function money(value: number) {
+  return `¥${Number(value).toFixed(2)}`
+}
+
+function messageOf(e: unknown) {
+  return e instanceof Error ? e.message : '操作失败，请稍后重试'
+}
+
+export default function RegistrationPage({ user }: { user: User }) {
+  const isPatient = user.role === 'PATIENT'
+  const isAdmin = user.role === 'ADMIN'
+  const initialDate = localToday()
+
+  const [departments, setDepartments] = useState<Dept[]>([])
+  const [schedules, setSchedules] = useState<Slot[]>([])
+  const [mine, setMine] = useState<Reg[]>([])
+  // null 表示未知（未取到或取失败），此时不推断缴费状态
+  const [unpaidRegs, setUnpaidRegs] = useState<Set<number> | null>(null)
+  // 退号是不可逆操作（回补号源 + 账单作废/退款），先就地二次确认再提交
+  const [confirmCancelId, setConfirmCancelId] = useState<number | null>(null)
+  const [issued, setIssued] = useState<Reg[]>([])
+  const [receipt, setReceipt] = useState<{ reg: Reg; slot: Slot }>()
+  const [date, setDate] = useState(initialDate)
+  const [deptId, setDeptId] = useState<number | null>(null)
+
+  const [staff, setStaff] = useState<StaffUser[]>([])
+  const [doctorNames, setDoctorNames] = useState<Record<number, string>>({})
+  const [patients, setPatients] = useState<Patient[]>([])
+  const [keyword, setKeyword] = useState('')
+  const [patient, setPatient] = useState<Patient>()
+
+  const [form, setForm] = useState({
+    doctorId: '',
+    deptId: '',
+    workDate: initialDate,
+    timeSlot: 'AM',
+    totalQuota: '30',
+    regFee: '15.00',
+  })
+
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  const deptById = new Map(departments.map((d) => [d.id, d]))
+  const doctorName = (id: number) => doctorNames[id] ?? demoDoctors[id] ?? `医生 #${id}`
+  const outpatientDepts = departments.filter((d) => d.enabled && d.deptType === 'OUTPATIENT')
+  const doctorOptions = staff.filter(
+    (s) =>
+      s.role === 'DOCTOR' &&
+      s.enabled &&
+      (!form.deptId || String(s.deptId ?? '') === form.deptId),
+  )
+
+  async function loadSchedules(nextDate = date, nextDept = deptId) {
+    const params = new URLSearchParams({ date: nextDate })
+    if (nextDept != null) params.set('deptId', String(nextDept))
+    const list = await get<Slot[]>(`/schedules?${params.toString()}`)
+    setSchedules(list)
+    // 排班响应已带医生姓名，登记进姓名表，患者/收费员视角也不再显示「医生 #id」
+    setDoctorNames((prev) => {
+      const next = { ...prev }
+      for (const slot of list) if (slot.doctorName) next[slot.doctorId] = slot.doctorName
+      return next
+    })
+  }
+
+  async function loadMine() {
+    // /registrations/my 仅对 PATIENT 开放，员工代挂不得调用。
+    if (!isPatient) return
+    setMine(await get<Reg[]>('/registrations/my'))
+    await loadPending()
+  }
+
+  // 患者只知道自己有没有缴费；用待缴清单反推每张挂号单的支付状态。
+  async function loadPending() {
+    try {
+      const bills = await get<PendingBill[]>('/billing/pending')
+      const ids = new Set<number>()
+      for (const bill of bills) {
+        if (bill.bizType === 'REG' && bill.bizId != null) ids.add(bill.bizId)
+      }
+      setUnpaidRegs(ids)
+    } catch {
+      // 待缴清单不可用时不影响挂号单展示，但也不臆测缴费状态
+      setUnpaidRegs(null)
+    }
+  }
+
+  async function searchPatients(word = keyword) {
+    const q = word.trim()
+    setPatients(await get<Patient[]>(`/patients${q ? `?keyword=${encodeURIComponent(q)}` : ''}`))
+  }
+
+  // 409 只刷新受影响的资源，由操作者决定下一步；任何写操作都不自动重放。
+  async function handleError(
+    e: unknown,
+    refresh = true,
+    scene: 'book' | 'cancel' | 'schedule' | 'view' = 'book',
+  ) {
+    const code = e instanceof ApiError ? e.code : 0
+    if (code === 409) {
+      const hint =
+        scene === 'schedule'
+          ? '已刷新排班与余号。'
+          : scene === 'cancel'
+            ? '已刷新最新排班与挂号状态，请核对后再决定，系统不会自动重放退号。'
+            : scene === 'book'
+              ? '已刷新最新余号与挂号状态，请核对后重新选择排班，系统不会自动重放挂号。'
+              : ''
+      setError(`冲突（409）：${messageOf(e)}${hint ? `。${hint}` : ''}`)
+      if (refresh) {
+        // loadMine 对员工账号不发起请求；代挂回执由 cancel() 就地清理。
+        await Promise.allSettled([loadSchedules(), loadMine()])
+      }
+    } else if (code === 403) {
+      setError(`无权限（403）：${messageOf(e)}`)
+    } else {
+      setError(messageOf(e))
+    }
+  }
+
+  async function load() {
+    setLoading(true)
+    setError('')
+    try {
+      const [list, users] = await Promise.all([
+        get<Dept[]>('/departments'),
+        isAdmin ? get<UserPage>('/admin/users?page=1&size=100') : Promise.resolve(null),
+      ])
+      setDepartments(list)
+      if (users) {
+        setStaff(users.records)
+        setDoctorNames(
+          Object.fromEntries(
+            users.records
+              .filter((u) => u.role === 'DOCTOR')
+              // 种子账号 real_name 已含「医生」后缀，直接使用，避免出现「张明远医生医生」
+              .map((u) => [u.id, u.realName]),
+          ),
+        )
+        setForm((prev) => ({
+          ...prev,
+          deptId:
+            prev.deptId ||
+            String(list.find((d) => d.enabled && d.deptType === 'OUTPATIENT')?.id ?? ''),
+        }))
+      }
+      if (isPatient) {
+        if (user.patientId != null) {
+          setPatient(await get<Patient>(`/patients/${user.patientId}`))
+        } else {
+          setError('当前患者账号未绑定档案，无法挂号。请先到「患者档案」核对后重试。')
+        }
+      } else {
+        await searchPatients('')
+      }
+      await Promise.all([loadSchedules(), loadMine()])
+    } catch (e) {
+      await handleError(e, false, 'view')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    void load()
+    // 仅在登录角色切换时重新初始化
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user.role, user.patientId])
+
+  async function changeDate(next: string) {
+    setDate(next)
+    setForm((prev) => ({ ...prev, workDate: next }))
+    setError('')
+    try {
+      await loadSchedules(next, deptId)
+    } catch (e) {
+      await handleError(e, false, 'view')
+    }
+  }
+
+  async function selectDept(next: number | null) {
+    setDeptId(next)
+    setError('')
+    try {
+      await loadSchedules(date, next)
+    } catch (e) {
+      await handleError(e, false, 'view')
+    }
+  }
+
+  async function resetFilters() {
+    setDate(initialDate)
+    setDeptId(null)
+    setForm((prev) => ({ ...prev, workDate: initialDate }))
+    setError('')
+    try {
+      await loadSchedules(initialDate, null)
+    } catch (e) {
+      await handleError(e, false, 'view')
+    }
+  }
+
+  async function book(slot: Slot) {
+    if (!patient) {
+      setError(isPatient ? '尚未核对到本人患者档案，不能挂号。' : '请先检索并选定就诊患者档案，不能使用账号 ID 代挂。')
+      return
+    }
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const reg = await post<Reg>('/registrations', {
+        patientId: patient.id,
+        scheduleId: slot.id,
+      })
+      setReceipt({ reg, slot })
+      setIssued((prev) => [reg, ...prev])
+      setNotice(
+        `挂号成功，队列号 ${reg.queueNumber}。已生成 ${money(reg.regFee)} 待缴挂号账单，请前往「收费结算」完成支付；未支付前医生无法叫号。`,
+      )
+      await Promise.allSettled([loadSchedules(), loadMine()])
+    } catch (e) {
+      await handleError(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function cancel(reg: Reg) {
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const cancelled = await post<Reg>(`/registrations/${reg.id}/cancel`, {})
+      // 员工不调用「我的挂号」，用退号响应就地更新本次代挂回执，避免重复退号。
+      setIssued((prev) => prev.map((item) => (item.id === cancelled.id ? cancelled : item)))
+      setNotice(`挂号单 ${cancelled.regNo} 已退号，号源已回补；未缴账单作废，已缴账单已退款。`)
+      if (receipt?.reg.id === cancelled.id) setReceipt(undefined)
+      await Promise.allSettled([loadSchedules(), loadMine()])
+    } catch (e) {
+      await handleError(e, true, 'cancel')
+    } finally {
+      setConfirmCancelId(null)
+      setBusy(false)
+    }
+  }
+
+  async function createSchedule() {
+    const doctorId = Number(form.doctorId)
+    const dept = Number(form.deptId)
+    const totalQuota = Number(form.totalQuota)
+    const regFee = Number(form.regFee)
+    const doctor = staff.find((s) => s.id === doctorId)
+    if (!doctor || doctor.role !== 'DOCTOR' || !doctor.enabled) {
+      setError('请选择有效的在职医生。')
+      return
+    }
+    if (!form.deptId || doctor.deptId !== dept) {
+      setError('所选医生不属于该科室，无法创建排班。')
+      return
+    }
+    if (!form.workDate || form.workDate < initialDate) {
+      setError('出诊日期不能早于今天。')
+      return
+    }
+    if (!Number.isSafeInteger(totalQuota) || totalQuota < 1 || totalQuota > 10000) {
+      setError('总号源需为 1–10000 的整数。')
+      return
+    }
+    if (!Number.isFinite(regFee) || regFee < 0 || regFee > 99999) {
+      setError('挂号费无效。')
+      return
+    }
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const created = await post<Slot>('/schedules', {
+        doctorId,
+        deptId: dept,
+        workDate: form.workDate,
+        timeSlot: form.timeSlot,
+        totalQuota,
+        regFee,
+      })
+      setNotice(
+        `排班已创建：${deptById.get(dept)?.name ?? dept} · ${doctorName(doctorId)} · ${created.workDate} ${slotNames[created.timeSlot]}，共 ${created.totalQuota} 个号。已切换到该日期，便于直接核对新号源。`,
+      )
+      // 新排班可能不属于当前筛选日期/科室，切到该排班所属范围再刷新，避免「建了却看不到」
+      setDate(created.workDate)
+      setDeptId(created.deptId)
+      setForm((prev) => ({ ...prev, workDate: created.workDate }))
+      await loadSchedules(created.workDate, created.deptId)
+    } catch (e) {
+      await handleError(e, true, 'schedule')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const records = isPatient ? mine : issued
+  const selectedSlot = receipt?.slot
+  const receiptDept = receipt ? deptById.get(receipt.reg.deptId) : undefined
+
   return (
-    <Pending
-      title="挂号大厅"
-      task="查询科室排班、挂号取号与退号"
-      branch="feat/xiongshuang-resource-reg"
-    />
+    <>
+      <div className="pagehead">
+        <div>
+          <h1>挂号大厅</h1>
+          <p>科室与号源实时查询、乐观锁并发挂号、取号回执与退号</p>
+        </div>
+        <button className="outline-btn" disabled={loading || busy} onClick={() => void load()}>
+          <RefreshCw size={15} />
+          刷新号源
+        </button>
+      </div>
+
+      {error && (
+        <div role="alert" aria-live="assertive">
+          {error}
+        </div>
+      )}
+      {notice && (
+        <div className="outcome PASS mb-4" aria-live="polite">
+          <CheckCircle2 size={20} />
+          <span>{notice}</span>
+        </div>
+      )}
+
+      <section className="panel mb-5">
+        <div className="linehead">
+          <h2>
+            <UsersRound />
+            科室与实时排队
+          </h2>
+          <span className="hint">点击门诊科室筛选排班，其他区域仅展示实时队列</span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-4">
+          {departments.map((d) => {
+            const selectable = d.enabled && d.deptType === 'OUTPATIENT'
+            const active = selectable && deptId === d.id
+            const queue = Math.max(0, d.currentQueueCount ?? 0)
+            return (
+              <button
+                key={d.id}
+                type="button"
+                disabled={!selectable}
+                aria-pressed={selectable ? active : undefined}
+                onClick={() => void selectDept(active ? null : d.id)}
+                className={`text-left rounded-xl border p-4 transition ${
+                  active
+                    ? 'border-sky-400 bg-sky-50 shadow-sm'
+                    : selectable
+                      ? 'border-slate-200 bg-white hover:border-sky-300 hover:bg-sky-50/50'
+                      : 'border-slate-200 bg-slate-50/70 opacity-75'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <b className="text-[15px] text-slate-800">{d.name}</b>
+                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 shrink-0">
+                    {deptTypes[d.deptType]}
+                  </span>
+                </div>
+                <div className="hint mt-2 flex flex-wrap gap-x-3 gap-y-1">
+                  <span>{d.building} {d.floorNo}F · {d.zoneIndex}区</span>
+                  <span>单次约 {d.avgServiceMinutes} 分</span>
+                </div>
+                <div className="mt-3 flex items-baseline justify-between border-t border-slate-100 pt-2">
+                  <span className="text-xs text-slate-500">当前排队</span>
+                  <span
+                    className={`font-semibold tabular-nums ${
+                      queue >= 15 ? 'text-rose-600' : queue >= 8 ? 'text-amber-600' : 'text-emerald-700'
+                    }`}
+                  >
+                    {queue} 人
+                  </span>
+                </div>
+              </button>
+            )
+          })}
+        </div>
+      </section>
+
+      <div className="columns">
+        <div className="space-y-5">
+          <section className="panel">
+            <h2>
+              <UserRound />
+              {isPatient ? '就诊人（本人档案）' : '代挂患者档案'}
+            </h2>
+            {isPatient ? (
+              patient ? (
+                <div className="mt-4">
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                    <b>{patient.name}</b>
+                    <span className="hint ml-3">{patient.patientNo}</span>
+                  </div>
+                  <p className={patient.allergyTags ? 'caution mt-3' : 'hint mt-3'}>
+                    过敏标签　{patient.allergyTags || '未记录（不能视为已确认无过敏）'}
+                  </p>
+                  <p className="hint mt-2">档案由当前登录会话解析，患者仅可为本人挂号。</p>
+                </div>
+              ) : (
+                <p className="caution mt-4">当前未绑定患者档案，请先在「患者档案」页核对。</p>
+              )
+            ) : (
+              <div className="mt-4">
+                <p className="hint mb-3">
+                  收费员/管理员代挂须按姓名、卡号或手机号检索并明确选定患者档案，禁止用账号 ID 代替。
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    className="control flex-1 min-w-0"
+                    aria-label="检索患者档案"
+                    placeholder="姓名 / 就诊卡号 / 手机号"
+                    value={keyword}
+                    onChange={(e) => setKeyword(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void searchPatients().catch((err) => void handleError(err, false, 'view'))
+                    }}
+                  />
+                  <button
+                    className="outline-btn shrink-0"
+                    disabled={busy}
+                    onClick={() => void searchPatients().catch((err) => void handleError(err, false, 'view'))}
+                  >
+                    <Search size={15} />
+                    检索
+                  </button>
+                </div>
+                {patient && (
+                  <div className="outcome PASS mt-3 text-sm font-normal">
+                    <CheckCircle2 size={17} />
+                    <span>
+                      已选定：<b>{patient.name}</b>（{patient.patientNo}）
+                      {patient.allergyTags ? ` · 过敏：${patient.allergyTags}` : ''}
+                    </span>
+                  </div>
+                )}
+                <div className="mt-3 grid gap-2 max-h-60 overflow-auto pr-1">
+                  {patients.length === 0 && <p className="hint">未检索到匹配的患者档案。</p>}
+                  {patients.map((p) => {
+                    const chosen = patient?.id === p.id
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        aria-pressed={chosen}
+                        onClick={() => setPatient(p)}
+                        className={`text-left rounded-lg border px-3 py-2.5 ${
+                          chosen
+                            ? 'border-sky-400 bg-sky-50'
+                            : 'border-slate-200 bg-white hover:bg-sky-50/40'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <b className="text-sm">{p.name}</b>
+                          <span className="hint">{p.patientNo}</span>
+                          {chosen && <span className="ml-auto text-xs font-semibold text-sky-700">已选定</span>}
+                        </div>
+                        {p.allergyTags && (
+                          <div className="text-xs text-amber-700 mt-1">过敏：{p.allergyTags}</div>
+                        )}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+          </section>
+
+          <section className="panel" aria-live="polite">
+            <h2>
+              <ReceiptText />
+              挂号回执与待缴提示
+            </h2>
+            {!receipt ? (
+              <div className="empty">
+                <Ticket size={34} />
+                选择排班并点击「立即挂号」后，此处展示队列号与待缴账单提示
+              </div>
+            ) : (
+              <div className="mt-4 space-y-3">
+                <div className="outcome PASS">
+                  <CheckCircle2 size={20} />
+                  取号成功 · 队列号 {receipt.reg.queueNumber}
+                </div>
+                <dl className="grid grid-cols-2 gap-y-2 text-sm">
+                  <dt className="text-slate-500">挂号流水号</dt>
+                  <dd className="font-medium break-all">{receipt.reg.regNo}</dd>
+                  <dt className="text-slate-500">就诊科室</dt>
+                  <dd>{receiptDept?.name ?? `科室 #${receipt.reg.deptId}`}</dd>
+                  <dt className="text-slate-500">接诊医生</dt>
+                  <dd>{receipt.reg.doctorName ?? doctorName(receipt.reg.doctorId)}</dd>
+                  <dt className="text-slate-500">排班时段</dt>
+                  <dd>{selectedSlot ? `${selectedSlot.workDate} ${slotNames[selectedSlot.timeSlot]}` : '—'}</dd>
+                  <dt className="text-slate-500">挂号费</dt>
+                  <dd className="font-semibold text-sky-700">{money(receipt.reg.regFee)}</dd>
+                </dl>
+                <div className="caution flex gap-2">
+                  <WalletCards size={18} className="shrink-0 mt-0.5" />
+                  <span>
+                    已自动生成一笔 <b>UNPAID</b> 挂号账单，请前往「收费结算」缴费。支付前该单不会进入医生待诊队列，不可叫号；如需取消可在下方执行退号。
+                  </span>
+                </div>
+              </div>
+            )}
+          </section>
+        </div>
+
+        <div className="space-y-5">
+          <section className="panel">
+            <div className="linehead">
+              <h2>
+                <CalendarDays />
+                医生排班与号源池
+              </h2>
+              <span className="hint">剩余号源由数据库乐观锁 version 条件更新保护</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 mt-4">
+              <label className="flex items-center gap-2 text-sm">
+                出诊日期
+                <input
+                  type="date"
+                  className="control"
+                  aria-label="出诊日期"
+                  value={date}
+                  onChange={(e) => void changeDate(e.target.value)}
+                />
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                门诊科室
+                <select
+                  className="control"
+                  aria-label="门诊科室筛选"
+                  value={deptId ?? ''}
+                  onChange={(e) => void selectDept(e.target.value ? Number(e.target.value) : null)}
+                >
+                  <option value="">全部门诊科室</option>
+                  {outpatientDepts.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {(deptId != null || date !== initialDate) && (
+                <button className="link text-sm" onClick={() => void resetFilters()}>
+                  重置筛选
+                </button>
+              )}
+            </div>
+
+            <div className="mt-5 grid gap-3">
+              {loading && <p className="hint">正在加载排班与号源…</p>}
+              {!loading && schedules.length === 0 && (
+                <div className="empty">
+                  <CalendarDays size={34} />
+                  所选日期与科室暂无开放排班
+                </div>
+              )}
+              {schedules.map((slot) => {
+                const total = Math.max(0, slot.totalQuota)
+                const remain = Math.max(0, slot.remainQuota)
+                const usedPct = total > 0 ? Math.round(((total - remain) / total) * 100) : 100
+                const full = remain === 0 || slot.status !== 'OPEN'
+                const tight = !full && remain <= Math.max(1, Math.ceil(total * 0.2))
+                const bar = full ? 'bg-rose-500' : tight ? 'bg-amber-500' : 'bg-emerald-500'
+                const dept = deptById.get(slot.deptId)
+                return (
+                  <article
+                    key={slot.id}
+                    className="rounded-xl border border-slate-200 bg-white p-4 flex flex-col sm:flex-row sm:items-center gap-4"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <b className="text-[15px]">{dept?.name ?? `科室 #${slot.deptId}`}</b>
+                        <span className="text-xs px-2 py-0.5 rounded bg-sky-50 text-sky-700">
+                          {slotNames[slot.timeSlot]}
+                        </span>
+                        <span className="text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-600">
+                          {doctorName(slot.doctorId)}
+                        </span>
+                        {full && (
+                          <span className="text-xs px-2 py-0.5 rounded bg-rose-50 text-rose-700">
+                            {slot.status === 'CLOSED' ? '已停诊' : '号源已满'}
+                          </span>
+                        )}
+                      </div>
+                      <div className="hint mt-2 flex flex-wrap gap-x-4 gap-y-1">
+                        <span>排班 #{slot.id} · {slot.workDate}</span>
+                        <span>挂号费 <b className="text-slate-700">{money(slot.regFee)}</b></span>
+                        {isAdmin && <span>版本 v{slot.version}（乐观锁）</span>}
+                      </div>
+                      <div className="mt-3">
+                        <div className="flex justify-between text-xs text-slate-600 mb-1">
+                          <span>
+                            已约 {Math.max(0, total - remain)} / {total}
+                          </span>
+                          <span className={full ? 'text-rose-600 font-semibold' : tight ? 'text-amber-700 font-semibold' : 'text-emerald-700 font-semibold'}>
+                            剩余 {remain} 号
+                          </span>
+                        </div>
+                        <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                          <div className={`h-full rounded-full ${bar}`} style={{ width: `${usedPct}%` }} />
+                        </div>
+                      </div>
+                    </div>
+                    <div className="w-full sm:w-[132px] shrink-0">
+                      <button
+                        className="primary"
+                        disabled={busy || full || !patient}
+                        aria-label={full ? `无余号：${dept?.name ?? ''} ${slotNames[slot.timeSlot]}` : '立即挂号'}
+                        title={!patient ? (isPatient ? '未绑定本人档案' : '请先选定代挂患者') : undefined}
+                        onClick={() => void book(slot)}
+                      >
+                        <ClipboardPlus size={17} />
+                        {full ? '无余号' : '立即挂号'}
+                      </button>
+                    </div>
+                  </article>
+                )
+              })}
+            </div>
+          </section>
+
+          {isAdmin && (
+            <section className="panel">
+              <h2>
+                <Plus />
+                管理员新增排班
+              </h2>
+              <p className="hint mt-2">医生须与所选门诊科室一致；同一医生同日同时段不可重复排班。</p>
+              <div className="grid sm:grid-cols-2 gap-3 mt-4">
+                <label className="text-sm">
+                  门诊科室
+                  <select
+                    className="control w-full mt-1"
+                    aria-label="新增排班科室"
+                    value={form.deptId}
+                    onChange={(e) => setForm({ ...form, deptId: e.target.value })}
+                  >
+                    <option value="">请选择科室</option>
+                    {outpatientDepts.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="text-sm">
+                  出诊医生
+                  <select
+                    className="control w-full mt-1"
+                    aria-label="新增排班医生"
+                    value={form.doctorId}
+                    onChange={(e) => setForm({ ...form, doctorId: e.target.value })}
+                  >
+                    <option value="">请选择医生</option>
+                    {doctorOptions.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.realName}（#{s.id}）
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="text-sm">
+                  出诊日期
+                  <input
+                    type="date"
+                    className="control w-full mt-1"
+                    aria-label="新增排班日期"
+                    value={form.workDate}
+                    onChange={(e) => setForm({ ...form, workDate: e.target.value })}
+                  />
+                </label>
+                <label className="text-sm">
+                  时段
+                  <select
+                    className="control w-full mt-1"
+                    aria-label="新增排班时段"
+                    value={form.timeSlot}
+                    onChange={(e) => setForm({ ...form, timeSlot: e.target.value })}
+                  >
+                    {Object.entries(slotNames).map(([code, label]) => (
+                      <option key={code} value={code}>
+                        {label}（{code}）
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="text-sm">
+                  总号源
+                  <input
+                    type="number"
+                    min="1"
+                    max="10000"
+                    className="control w-full mt-1"
+                    aria-label="总号源"
+                    value={form.totalQuota}
+                    onChange={(e) => setForm({ ...form, totalQuota: e.target.value })}
+                  />
+                </label>
+                <label className="text-sm">
+                  挂号费（元）
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    className="control w-full mt-1"
+                    aria-label="挂号费"
+                    value={form.regFee}
+                    onChange={(e) => setForm({ ...form, regFee: e.target.value })}
+                  />
+                </label>
+              </div>
+              <button
+                className="primary mt-4"
+                disabled={busy || !form.deptId || !form.doctorId || !form.workDate}
+                onClick={() => void createSchedule()}
+              >
+                <Plus size={17} />
+                {busy ? '提交中…' : '创建排班与号源池'}
+              </button>
+            </section>
+          )}
+        </div>
+      </div>
+
+      <section className="panel mt-5">
+        <div className="linehead">
+          <h2>
+            <Clock3 />
+            {isPatient ? '我的挂号' : '本次代挂回执'}
+          </h2>
+          {/* 代挂回执只来自当前会话，员工侧没有可「刷新」的远端记录，按钮仅对患者展示 */}
+          {isPatient && (
+            <button
+              className="outline-btn"
+              disabled={busy}
+              onClick={() => void loadMine().catch((e) => void handleError(e, false, 'view'))}
+            >
+              <RefreshCw size={14} />
+              刷新记录
+            </button>
+          )}
+        </div>
+        {!isPatient && (
+          <p className="hint mt-2">员工不调用「我的挂号」接口；此处仅展示当前会话已办理的代挂回执。</p>
+        )}
+        <div className="mt-4 grid gap-3 md:grid-cols-2">
+          {records.length === 0 && (
+            <p className="hint col-span-full">暂无挂号记录。</p>
+          )}
+          {records.map((reg) => {
+            const dept = deptById.get(reg.deptId)
+            return (
+              <article
+                key={reg.id}
+                className="rounded-xl border border-slate-200 p-4 flex items-start justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <b>第 {reg.queueNumber} 号</b>
+                    <span
+                      className={`text-xs px-2 py-0.5 rounded-full ${
+                        reg.status === 'CANCELLED'
+                          ? 'bg-slate-100 text-slate-500'
+                          : reg.status === 'COMPLETED'
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'bg-sky-50 text-sky-700'
+                      }`}
+                    >
+                      {regStatus[reg.status]}
+                    </span>
+                    {isPatient &&
+                      reg.status === 'WAITING' &&
+                      unpaidRegs &&
+                      (unpaidRegs.has(reg.id) ? (
+                        <span className="text-xs px-2 py-0.5 rounded-full bg-amber-50 text-amber-700">
+                          未缴费
+                        </span>
+                      ) : (
+                        <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
+                          已缴费
+                        </span>
+                      ))}
+                    <span className="hint">{money(reg.regFee)}</span>
+                  </div>
+                  <p className="text-sm mt-2">
+                    {dept?.name ?? `科室 #${reg.deptId}`} · {reg.doctorName ?? doctorName(reg.doctorId)}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-1">
+                    {reg.workDate
+                      ? `${reg.workDate} ${reg.timeSlot ? slotNames[reg.timeSlot] : ''}`.trim()
+                      : `排班 #${reg.scheduleId}`}
+                  </p>
+                  <p className="hint mt-1 break-all">{reg.regNo}</p>
+                </div>
+                {reg.status === 'WAITING' && confirmCancelId !== reg.id && (
+                  <button
+                    className="outline-btn shrink-0"
+                    style={{ color: '#be123c', borderColor: '#fecdd3' }}
+                    disabled={busy}
+                    onClick={() => setConfirmCancelId(reg.id)}
+                  >
+                    <XCircle size={15} />
+                    退号
+                  </button>
+                )}
+                {reg.status === 'WAITING' && confirmCancelId === reg.id && (
+                  <div className="shrink-0 w-[122px] space-y-2">
+                    <p className="text-xs text-rose-700 leading-snug">
+                      退号后号源立即回补，账单作废或退款，不可撤销。
+                    </p>
+                    <button
+                      className="primary w-full"
+                      style={{ background: '#be123c' }}
+                      disabled={busy}
+                      onClick={() => void cancel(reg)}
+                    >
+                      确定退号
+                    </button>
+                    <button
+                      className="outline-btn w-full"
+                      disabled={busy}
+                      onClick={() => setConfirmCancelId(null)}
+                    >
+                      取消
+                    </button>
+                  </div>
+                )}
+              </article>
+            )
+          })}
+        </div>
+      </section>
+
+      <p className="footnote mt-4">
+        并发抢号由 doctor_schedule.version 乐观锁与事务保证；冲突返回 409 后仅刷新状态，不自动重放写请求。
+      </p>
+    </>
   )
 }

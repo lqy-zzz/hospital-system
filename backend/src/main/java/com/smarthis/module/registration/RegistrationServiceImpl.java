@@ -21,6 +21,7 @@ public class RegistrationServiceImpl implements RegistrationService {
     private final DoctorScheduleMapper schedules;
     private final PatientProfileMapper patients;
     private final BillingRecordMapper bills;
+    private final com.smarthis.module.auth.SysUserMapper users;
     private final JdbcClient db;
 
     public RegistrationServiceImpl(
@@ -28,11 +29,13 @@ public class RegistrationServiceImpl implements RegistrationService {
             DoctorScheduleMapper schedules,
             PatientProfileMapper patients,
             BillingRecordMapper bills,
+            com.smarthis.module.auth.SysUserMapper users,
             JdbcClient db) {
         this.records = records;
         this.schedules = schedules;
         this.patients = patients;
         this.bills = bills;
+        this.users = users;
         this.db = db;
     }
 
@@ -43,6 +46,17 @@ public class RegistrationServiceImpl implements RegistrationService {
         var slot = found(schedules.selectById(scheduleId));
         require(!slot.workDate.isBefore(LocalDate.now()), 409, "排班已过期");
         changed(schedules.book(scheduleId, slot.version));
+        // 上一步已对号源行加锁，同排班的并发挂号在此处被串行化，可安全判重：
+        // 同一患者在同一排班只允许持有一张有效挂号单，避免重复占号。
+        require(
+                records.selectCount(
+                                new QueryWrapper<Registration>()
+                                        .eq("patient_id", patientId)
+                                        .eq("schedule_id", scheduleId)
+                                        .in("status", List.of("WAITING", "IN_CONSULT")))
+                        == 0,
+                409,
+                "该患者在本排班已有有效挂号，请先退号或改挂其他时段");
         var reg = new Registration();
         reg.regNo = Actor.number("R");
         reg.patientId = patientId;
@@ -60,7 +74,7 @@ public class RegistrationServiceImpl implements RegistrationService {
         reg.queueNumber = Math.max(last, slot.totalQuota - slot.remainQuota) + 1;
         records.insert(reg);
         bills.create(reg, "REG", reg.id, reg.regFee);
-        return reg;
+        return attach(reg, slot);
     }
 
     @Override
@@ -92,7 +106,7 @@ public class RegistrationServiceImpl implements RegistrationService {
         } else {
             require("UNPAID".equals(bill.status), 409, "挂号账单状态异常");
         }
-        return records.selectById(id);
+        return attach(records.selectById(id), slot);
     }
 
     @Override
@@ -101,8 +115,35 @@ public class RegistrationServiceImpl implements RegistrationService {
                 found(
                         patients.selectOne(
                                 new QueryWrapper<PatientProfile>().eq("user_id", Actor.id())));
-        return records.selectList(
-                new QueryWrapper<Registration>().eq("patient_id", profile.id).orderByDesc("id"));
+        var list =
+                records.selectList(
+                        new QueryWrapper<Registration>()
+                                .eq("patient_id", profile.id)
+                                .orderByDesc("id"));
+        if (list.isEmpty()) return list;
+        var slotIds =
+                list.stream()
+                        .map(reg -> reg.scheduleId)
+                        .filter(Objects::nonNull)
+                        .distinct()
+                        .toList();
+        var slotMap =
+                slotIds.isEmpty()
+                        ? Map.<Long, DoctorSchedule>of()
+                        : schedules.selectBatchIds(slotIds).stream()
+                                .collect(java.util.stream.Collectors.toMap(s -> s.id, s -> s));
+        list.forEach(reg -> attach(reg, slotMap.get(reg.scheduleId)));
+        return list;
+    }
+
+    // 挂号单本身只存 ID，这里补上就诊日期、时段与医生姓名，前端无需再按 ID 猜
+    private Registration attach(Registration reg, DoctorSchedule slot) {
+        if (reg == null || slot == null) return reg;
+        reg.workDate = slot.workDate;
+        reg.timeSlot = slot.timeSlot;
+        var doctor = slot.doctorId == null ? null : users.selectById(slot.doctorId);
+        reg.doctorName = doctor == null ? null : doctor.realName;
+        return reg;
     }
 
     @Override
