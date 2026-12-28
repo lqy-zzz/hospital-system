@@ -49,3 +49,4 @@ desktop.ini
 
 # Local agent / tool scratch
 .tools.local/
+.workbuddy/ 
