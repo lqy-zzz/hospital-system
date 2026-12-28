@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   CheckCircle2,
   ClipboardList,
@@ -64,6 +64,18 @@ export default function DoctorPage({ user }: { user: User }) {
   const [queue, setQueue] = useState<DoctorQueueItem[]>([])
   const [duty, setDuty] = useState<DutyStatus>(user.onDutyStatus ?? 'OFF_DUTY')
   const [current, setCurrent] = useState<DoctorQueueItem | null>(null)
+  // 用 ref 跟踪当前挂号 ID，避免旧患者请求的迟到响应覆盖新患者界面。
+  const currentRegIdRef = useRef<number | null>(null)
+  const orderRef = useRef<number | null>(null)
+
+  function applyCurrent(item: DoctorQueueItem | null) {
+    currentRegIdRef.current = item?.id ?? null
+    setCurrent(item)
+  }
+  function applyOrder(order: ExamOrderView | null) {
+    orderRef.current = order?.id ?? null
+    setOrder(order)
+  }
 
   const [chiefComplaint, setChiefComplaint] = useState('')
   const [presentIllness, setPresentIllness] = useState('')
@@ -106,7 +118,7 @@ export default function DoctorPage({ user }: { user: User }) {
     setBlocked([])
     setBlockMessage('')
     setCodes([])
-    setOrder(null)
+    applyOrder(null)
     setSteps([])
     setRouteError('')
   }
@@ -138,11 +150,11 @@ export default function DoctorPage({ user }: { user: User }) {
   async function loadCurrent(): Promise<DoctorQueueItem | null> {
     const c = await getCurrentConsultation()
     if (!c) {
-      setCurrent(null)
+      applyCurrent(null)
       return null
     }
     const item = toQueueItem(c)
-    setCurrent(item)
+    applyCurrent(item)
     if (c.record) {
       setChiefComplaint(c.record.chiefComplaint ?? '')
       setPresentIllness(c.record.presentIllness ?? '')
@@ -151,9 +163,19 @@ export default function DoctorPage({ user }: { user: User }) {
       setRecordSaved(true)
     } else {
       resetPatientDraft()
-      setCurrent(item)
+      applyCurrent(item)
     }
     return item
+  }
+
+  // 重新读取最新打卡状态；失败时保留原状态。
+  async function reloadMe() {
+    try {
+      const me = await get<User>('/auth/me')
+      setDuty(me.onDutyStatus ?? 'OFF_DUTY')
+    } catch {
+      // 保留当前打卡状态，稍后重试。
+    }
   }
 
   async function reloadConsultation() {
@@ -180,6 +202,8 @@ export default function DoctorPage({ user }: { user: User }) {
       .catch((e) => {
         if (!cancelled) setError(e instanceof ApiError ? e.message : '加载失败，请刷新重试')
       })
+    // 读取最新打卡状态，避免页面默认离岗与后端在岗不一致。
+    reloadMe()
     // 接诊恢复单独处理：失败不影响队列/药品展示，也不能当作空闲。
     loadCurrent()
       .catch((e) => {
@@ -219,13 +243,13 @@ export default function DoctorPage({ user }: { user: User }) {
     try {
       await post(`/doctor/registrations/${item.id}/call`, {})
       resetPatientDraft()
-      setCurrent(item)
-      await Promise.all([refresh(), loadCurrent()])
+      applyCurrent(item)
+      await Promise.all([refresh(), loadCurrent(), reloadMe()])
     } catch (e) {
       if (e instanceof ApiError && e.code === 409) {
-        // 已有进行中接诊：重查当前接诊与队列，禁止自动重放写请求。
+        // 已有进行中接诊：重查打卡状态、当前接诊与队列，禁止自动重放写请求。
         setError(e.message)
-        await Promise.allSettled([refresh(), loadCurrent()])
+        await Promise.allSettled([refresh(), loadCurrent(), reloadMe()])
       } else {
         fail(e)
       }
@@ -250,7 +274,7 @@ export default function DoctorPage({ user }: { user: User }) {
     } catch (e) {
       if (e instanceof ApiError && e.code === 409) {
         setError(e.message)
-        await Promise.allSettled([refresh(), loadCurrent()])
+        await Promise.allSettled([refresh(), loadCurrent(), reloadMe()])
       } else {
         fail(e)
       }
@@ -285,6 +309,7 @@ export default function DoctorPage({ user }: { user: User }) {
 
   async function previewAudit() {
     if (!current) return
+    const regId = currentRegIdRef.current
     setBusy(true)
     setError('')
     try {
@@ -292,6 +317,7 @@ export default function DoctorPage({ user }: { user: User }) {
         patientId: current.patientId,
         items: lines.map((l) => ({ drugId: l.drugId, qty: l.qty })),
       })
+      if (currentRegIdRef.current !== regId) return
       setAuditPreview(report)
     } catch (e) {
       fail(e)
@@ -302,6 +328,7 @@ export default function DoctorPage({ user }: { user: User }) {
 
   async function submitRx() {
     if (!current) return
+    const regId = currentRegIdRef.current
     setBusy(true)
     setError('')
     setBlocked([])
@@ -311,17 +338,19 @@ export default function DoctorPage({ user }: { user: User }) {
         regId: current.id,
         items: lines,
       })
+      if (currentRegIdRef.current !== regId) return
       setRxResult(result)
       setAuditPreview(null)
     } catch (e) {
       if (e instanceof ApiError && e.code === 422) {
+        if (currentRegIdRef.current !== regId) return
         setBlocked(e.auditHits)
         // 无命中明细时兜底展示后端阻断原因，不能留空。
         setBlockMessage(e.auditHits.length ? '' : e.message)
         setRxResult(null)
       } else if (e instanceof ApiError && e.code === 409) {
         setError(e.message)
-        await Promise.allSettled([refresh(), loadCurrent()])
+        await Promise.allSettled([refresh(), loadCurrent(), reloadMe()])
       } else {
         fail(e)
       }
@@ -335,14 +364,17 @@ export default function DoctorPage({ user }: { user: User }) {
     setRouteError('')
     try {
       const route = await get<SavedStep[]>(`/scheduling/exam-orders/${orderId}`)
+      if (orderRef.current !== orderId) return
       setSteps(route)
     } catch (e) {
+      if (orderRef.current !== orderId) return
       setRouteError(e instanceof ApiError ? e.message : '路线加载失败，请重试')
     }
   }
 
   async function submitExam() {
     if (!current) return
+    const regId = currentRegIdRef.current
     setBusy(true)
     setError('')
     try {
@@ -350,7 +382,8 @@ export default function DoctorPage({ user }: { user: User }) {
         regId: current.id,
         examCodes: codes,
       })
-      setOrder(created)
+      if (currentRegIdRef.current !== regId) return
+      applyOrder(created)
       await loadRoute(created.id)
     } catch (e) {
       fail(e)
@@ -366,12 +399,12 @@ export default function DoctorPage({ user }: { user: User }) {
     try {
       await post(`/doctor/registrations/${current.id}/finish`, {})
       resetPatientDraft()
-      setCurrent(null)
-      await Promise.all([refresh(), loadCurrent()])
+      applyCurrent(null)
+      await Promise.all([refresh(), loadCurrent(), reloadMe()])
     } catch (e) {
       if (e instanceof ApiError && e.code === 409) {
         setError(e.message)
-        await Promise.allSettled([refresh(), loadCurrent()])
+        await Promise.allSettled([refresh(), loadCurrent(), reloadMe()])
       } else {
         fail(e)
       }
@@ -471,7 +504,7 @@ export default function DoctorPage({ user }: { user: User }) {
                           过敏：{item.allergyTags}
                         </span>
                       ) : (
-                        <span className="hint">过敏史未采集，请当面核实补录</span>
+                        <span className="hint">过敏史未采集，请当面核实</span>
                       )}
                     </div>
                     <button
