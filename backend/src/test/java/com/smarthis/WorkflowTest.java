@@ -17,6 +17,8 @@ import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.*;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 
 @DirtiesContext
 class WorkflowTest extends IntegrationTest {
@@ -57,26 +59,23 @@ class WorkflowTest extends IntegrationTest {
         return response.path("data");
     }
 
-    private String login(String name) throws Exception {
+    private JsonNode loginSession(String name) throws Exception {
         return request(
-                        null,
-                        "/auth/login",
-                        "{\"username\":\"" + name + "\",\"password\":\"123456\"}",
-                        200)
-                .path("token")
-                .asString();
+                null,
+                "/auth/login",
+                "{\"username\":\"" + name + "\",\"password\":\"123456\"}",
+                200);
+    }
+
+    private String login(String name) throws Exception {
+        return loginSession(name).path("token").asString();
     }
 
     @Test
     void loginAndRefreshExposeTheSameProfileOnlyToItsOwner() throws Exception {
         for (String account :
                 new String[] {"patient1", "dr_zhang", "cashier1", "pharm1", "admin"}) {
-            var login =
-                    request(
-                            null,
-                            "/auth/login",
-                            "{\"username\":\"" + account + "\",\"password\":\"123456\"}",
-                            200);
+            var login = loginSession(account);
             var token = login.path("token").asString();
             var me = request(token, "/auth/me", null, 200);
             assertThat(me).isEqualTo(login.path("user"));
@@ -93,6 +92,41 @@ class WorkflowTest extends IntegrationTest {
             } else {
                 assertThat(me.path("patientId").isNull()).isTrue();
             }
+        }
+    }
+
+    @Test
+    void unboundPatientCannotUseAccountIdOrFormerProfile() throws Exception {
+        var original = login("patient1");
+        try {
+            db.sql("update patient_profile set user_id=null where id=1").update();
+            var unbound = loginSession("patient1");
+            assertThat(unbound.path("patientId").isNull()).isTrue();
+            assertThat(unbound.path("user").path("patientId").isNull()).isTrue();
+            for (var token : new String[] {original, unbound.path("token").asString()}) {
+                assertThat(request(token, "/auth/me", null, 200).path("patientId").isNull())
+                        .isTrue();
+                request(token, "/patients/1", null, 403);
+                request(token, "/patients/1/history", null, 403);
+                request(token, "/registrations", "{\"patientId\":1,\"scheduleId\":1}", 403);
+            }
+        } finally {
+            db.sql("update patient_profile set user_id=6 where id=1").update();
+        }
+    }
+
+    @Test
+    void refreshedSessionReflectsDutyChangesAndRejectsOtherRoles() throws Exception {
+        String path = "/doctor/duty-status";
+        String pause = "{\"onDutyStatus\":\"PAUSED\"}";
+        request(login("cashier1"), path, pause, 403);
+        var doctor = login("dr_zhang");
+        try {
+            request(doctor, path, pause, 200);
+            assertThat(request(doctor, "/auth/me", null, 200).path("onDutyStatus").asString())
+                    .isEqualTo("PAUSED");
+        } finally {
+            request(doctor, path, "{\"onDutyStatus\":\"ON_DUTY\"}", 200);
         }
     }
 
@@ -173,6 +207,46 @@ class WorkflowTest extends IntegrationTest {
         } finally {
             db.sql("update department set enabled=1 where id=1").update();
         }
+    }
+
+    @Test
+    void fractionalIdsAndQuantitiesCannotBeSilentlyTruncated() throws Exception {
+        var doctor = login("dr_zhang");
+        request(
+                doctor,
+                "/audit/prescription",
+                """
+                {"patientId":1,"items":[{"drugId":3,"qty":1.9}]}
+                """,
+                400);
+        request(
+                doctor,
+                "/scheduling/optimize",
+                """
+                {"examCodes":["CT_CHEST"],"queueOverrides":{"5":0.7}}
+                """,
+                400);
+        String publish = "/scheduling/simulate-queue";
+        int before = ctQueue(doctor);
+        request(doctor, publish, "{\"deptId\":5.9,\"currentQueueCount\":11}", 400);
+        request(doctor, publish, "{\"deptId\":5,\"currentQueueCount\":-0.5}", 400);
+        assertThat(ctQueue(doctor)).isEqualTo(before);
+    }
+
+    @Test
+    void integerValidationPreservesDecimalPricesAndRejectsFractionalStock() throws Exception {
+        var pharmacist = login("pharm1");
+        String drug =
+                """
+                {"drugCode":"DEMO_DECIMAL","name":"实训测试药","category":"测试","spec":"测试规格",
+                 "unit":"盒","price":12.35,"maxSingleDose":2,"stockQty":%s,"safetyStock":1}
+                """;
+        for (String qty : new String[] {"1.9", "1e1"}) {
+            request(pharmacist, "/pharmacy/drugs", drug.formatted(qty), 400);
+        }
+        var saved = request(pharmacist, "/pharmacy/drugs", drug.formatted("5"), 200);
+        assertThat(saved.path("price").decimalValue()).isEqualByComparingTo("12.35");
+        assertThat(saved.path("stockQty").asInt()).isEqualTo(5);
     }
 
     @Test
@@ -298,6 +372,14 @@ class WorkflowTest extends IntegrationTest {
                 .isEqualTo("REFUNDED");
     }
 
+    private List<Long> pendingPrescriptionIds(String pharmacist) throws Exception {
+        var ids = new ArrayList<Long>();
+        for (var row : request(pharmacist, "/pharmacy/prescriptions/pending", null, 200)) {
+            ids.add(row.path("prescription").path("id").asLong());
+        }
+        return ids;
+    }
+
     @Test
     void fullVisitAndInventoryRollback() throws Exception {
         var patient = login("patient1");
@@ -329,6 +411,32 @@ class WorkflowTest extends IntegrationTest {
         assertThat(queued.path("allergyTags").asString()).isEqualTo("青霉素");
         assertThat(queued.has("phone") || queued.has("idCardMasked")).isFalse();
         assertThat(request(doctor, "/doctor/summary", null, 200).path("waiting").asInt()).isOne();
+        // 已付后仍要遵守打卡门禁，未采集标签不可在队列中伪造为无过敏。
+        try {
+            db.sql("update patient_profile set allergy_tags=null where id=1").update();
+            var row = request(doctor, "/doctor/queue", null, 200).get(0);
+            assertThat(row.path("allergyTags").isNull()).isTrue();
+            request(doctor, "/doctor/duty-status", "{\"onDutyStatus\":\"PAUSED\"}", 200);
+            request(doctor, "/doctor/registrations/" + reg + "/call", "{}", 409);
+            var precheck =
+                    request(
+                            doctor,
+                            "/audit/prescription",
+                            """
+                            {"patientId":1,"items":[{"drugId":1,"qty":1}]}
+                            """,
+                            200);
+            assertThat(precheck.path("status").asString()).isEqualTo("PASS");
+        } finally {
+            db.sql("update patient_profile set allergy_tags='青霉素' where id=1").update();
+            request(doctor, "/doctor/duty-status", "{\"onDutyStatus\":\"ON_DUTY\"}", 200);
+        }
+        assertThat(
+                        request(doctor, "/doctor/queue", null, 200)
+                                .get(0)
+                                .path("allergyTags")
+                                .asString())
+                .isEqualTo("青霉素");
         request(doctor, "/doctor/registrations/" + reg + "/call", "{}", 200);
         String head = "{\"regId\":" + reg + ",";
         request(
@@ -339,6 +447,9 @@ class WorkflowTest extends IntegrationTest {
         String rx = "/doctor/prescriptions";
         String item = "{\"drugId\":%d,\"qty\":%d,\"dosageUsage\":\"演示\"}";
         String items = head + "\"items\":[";
+        request(doctor, rx, items + "{\"drugId\":3,\"qty\":1.9,\"dosageUsage\":\"演示\"}]}", 400);
+        assertThat(request(patient, "/patients/1/history", null, 200).path("prescriptions").size())
+                .isZero();
         var block = request(doctor, rx, items + item.formatted(1, 1) + "]}", 422);
         assertThat(block.get(0).path("reason").asString()).isNotBlank();
         assertThat(block.get(0).path("suggestion").asString()).isNotBlank();
@@ -353,8 +464,19 @@ class WorkflowTest extends IntegrationTest {
                                 .path("status")
                                 .asString())
                 .isEqualTo("AUDIT_BLOCKED");
-        request(doctor, rx, items + item.formatted(2, 1) + "," + item.formatted(7, 4) + "]}", 200);
-        request(doctor, rx, items + item.formatted(7, 1) + "]}", 200);
+        var warned =
+                request(
+                        doctor,
+                        rx,
+                        items + item.formatted(2, 1) + "," + item.formatted(7, 4) + "]}",
+                        200);
+        assertThat(warned.path("audit").path("status").asString()).isEqualTo("WARN");
+        assertThat(request(patient, "/billing/pending", null, 200).size()).isOne();
+        long insufficientId = warned.path("prescription").path("id").asLong();
+        var approved = request(doctor, rx, items + item.formatted(7, 1) + "]}", 200);
+        long approvedId = approved.path("prescription").path("id").asLong();
+        assertThat(approvedId).isPositive().isNotEqualTo(insufficientId);
+        assertThat(insufficientId).isPositive();
         var order =
                 request(
                         doctor,
@@ -400,21 +522,40 @@ class WorkflowTest extends IntegrationTest {
         assertThat(pending.size()).isEqualTo(3);
         for (var b : pending)
             request(cashier, "/billing/" + b.path("id").asLong() + "/pay", pay, 200);
-        for (var p : request(pharmacist, "/pharmacy/prescriptions/pending", null, 200)) {
-            String path =
-                    "/pharmacy/prescriptions/"
-                            + p.path("prescription").path("id").asLong()
-                            + "/dispense";
-            boolean insufficient = p.path("items").size() == 2;
-            request(pharmacist, path, "{}", insufficient ? 409 : 200);
+        assertThat(pendingPrescriptionIds(pharmacist))
+                .containsExactlyInAnyOrder(insufficientId, approvedId);
+        // 验证失败重试也不会更改库存、版本号或已收账款。
+        var snapshot =
+                db.sql("select id,stock_qty,version from drug where id in (2,7) order by id");
+        var prior = snapshot.query().listOfRows();
+        assertThat(prior).hasSize(2);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            request(
+                    pharmacist,
+                    "/pharmacy/prescriptions/" + insufficientId + "/dispense",
+                    "{}",
+                    409);
+            assertThat(snapshot.query().listOfRows()).isEqualTo(prior);
+            assertThat(
+                            db.sql(
+                                            "select count(*) from billing_record where"
+                                                + " biz_type='RX' and biz_id=? and status='PAID'")
+                                    .param(insufficientId)
+                                    .query(Integer.class)
+                                    .single())
+                    .isOne();
             assertThat(
                             db.sql("select status from prescription where id=?")
-                                    .param(p.path("prescription").path("id").asLong())
+                                    .param(insufficientId)
                                     .query(String.class)
                                     .single())
-                    .isEqualTo(insufficient ? "PAID" : "DISPENSED");
-            request(pharmacist, path, "{}", 409);
+                    .isEqualTo("PAID");
         }
+        String dispense = "/pharmacy/prescriptions/" + approvedId + "/dispense";
+        assertThat(request(pharmacist, dispense, "{}", 200).path("status").asString())
+                .isEqualTo("DISPENSED");
+        request(pharmacist, dispense, "{}", 409);
+        assertThat(pendingPrescriptionIds(pharmacist)).containsExactly(insufficientId);
         var stocks = request(pharmacist, "/pharmacy/drugs", null, 200);
         assertThat(stocks.get(1).path("stockQty").asInt()).isEqualTo(95);
         assertThat(stocks.get(6).path("stockQty").asInt()).isEqualTo(2);

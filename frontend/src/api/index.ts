@@ -1,11 +1,13 @@
 import axios from 'axios'
 
 export type Role = 'ADMIN' | 'DOCTOR' | 'CASHIER' | 'PHARMACIST' | 'PATIENT'
+export type DutyStatus = 'ON_DUTY' | 'PAUSED' | 'OFF_DUTY'
 export type User = {
   id: number
   realName: string
   username: string
   role: Role
+  onDutyStatus: DutyStatus
   // 由服务端按当前账号解析，绝不能用 sys_user.id 代替档案 ID。
   patientId: number | null
 }
@@ -39,6 +41,10 @@ export type Overview = {
   registrations: number
   revenue: number
   blocked: number
+  // 兼容未发布扩展统计的服务器。缺失时显示暂无数据，不能当作零。
+  warned?: number
+  totalSavedMinutes?: number
+  generatedAt?: string
   averageSavedMinutes: number
   lowStock: number
 }

@@ -9,8 +9,8 @@ export default defineConfig(({ mode }) => ({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes('zrender')) return 'zrender'
-          if (id.includes('echarts')) return 'echarts'
+          // 图表核心和渲染器共享运行时代码，拆开可能导致循环初始化和首屏白屏。
+          if (/\/node_modules\/(echarts|zrender)\//.test(id)) return 'echarts'
         },
       },
     },
