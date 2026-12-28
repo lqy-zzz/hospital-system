@@ -17,7 +17,19 @@ public interface PatientService {
             String phone,
             String allergyTags,
             String bloodType,
-            String emergencyNote) {}
+            String emergencyNote,
+            String idCardMasked) {}
+
+    /** 检索列表只暴露窗口核对所需的必要字段，证件号始终为脱敏值。 */
+    record Summary(
+            long id,
+            String patientNo,
+            String name,
+            String gender,
+            LocalDate birthDate,
+            String phone,
+            String idCardMasked,
+            String allergyTags) {}
 
     record History(
             List<Registration> registrations,
@@ -25,7 +37,7 @@ public interface PatientService {
             List<Prescription> prescriptions,
             List<ExamOrder> exams) {}
 
-    List<PatientProfile> search(String keyword);
+    List<Summary> search(String keyword);
 
     PatientProfile detail(long id);
 
