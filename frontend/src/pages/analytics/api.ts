@@ -1,57 +1,22 @@
-import { get, post } from '../../api'
+import {
+  get,
+  normalizeCongestion,
+  post,
+  type Congestion as ApiCongestion,
+  type DailyRevenue,
+  type Overview,
+} from '../../api'
 
-export type CongestionLevel = 'LOW' | 'MEDIUM' | 'HIGH'
+export type { DailyRevenue, Overview } from '../../api'
 
-export type ForecastPoint = {
-  hourOffset: number
-  label: string
-  predictedQueue: number
-  predictedWaitMinutes: number
-  predictedLoadPercent: number
-  predictedLevel: CongestionLevel
-}
-
-export type Overview = {
-  registrations: number
-  revenue: number
-  blocked: number
-  warned: number
-  totalSavedMinutes: number
-  averageSavedMinutes: number
-  lowStock: number
-  generatedAt: string
-}
-
-export type Congestion = {
-  deptId: number
-  code: string
-  name: string
-  deptType: string
-  avgServiceMinutes: number
-  queue: number
-  waitMinutes: number
-  hourlyLoadPercent: number
-  level: CongestionLevel
-  sampledAt: string
-  forecastAvailable: boolean
-  forecastNote: string
-  sampleCount: number
-  sampleWindowSeconds: number
-  movingAverage: number | null
-  peakValleyFactor: number | null
-  recentSamples: { sampledAt: string; queue: number }[]
-  forecast: ForecastPoint[]
-}
-
-export type DailyRevenue = {
-  day: string
-  bizType: 'REG' | 'RX' | 'EXAM'
-  amount: number
-}
+// 页面统一使用共享兼容函数的结果：旧响应保留实时负荷，扩展字段缺失时降级为空样本/空预测。
+export type Congestion = ReturnType<typeof normalizeCongestion>
+export type CongestionLevel = Congestion['level']
 
 export const analyticsApi = {
   overview: () => get<Overview>('/analytics/overview'),
-  congestion: () => get<Congestion[]>('/analytics/dept-congestion'),
+  congestion: async () =>
+    (await get<ApiCongestion[]>('/analytics/dept-congestion')).map(normalizeCongestion),
   revenue: () => get<DailyRevenue[]>('/analytics/daily-revenue'),
   resetRushHour: () => post<string>('/demo/reset-rush-hour', {}),
 }

@@ -876,6 +876,15 @@
   color: var(--dept);
 }
 
+.ana-forecast-note {
+  grid-column: 1 / -1;
+  color: #788ea3 !important;
+  background: #f8fafc !important;
+  font-size: 9px;
+  line-height: 1.5;
+  white-space: normal;
+}
+
 .ana-forecast-empty {
   grid-column: 1 / -1;
   border: 1px dashed #d7e2eb;

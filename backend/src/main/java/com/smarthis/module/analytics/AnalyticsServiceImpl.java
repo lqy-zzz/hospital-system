@@ -31,6 +31,7 @@ public class AnalyticsServiceImpl implements AnalyticsService {
                     "CASHIER", 4);
     private static final Duration SAMPLE_WINDOW = Duration.ofMinutes(20);
     private static final Duration MINIMUM_SAMPLE_SPAN = Duration.ofSeconds(20);
+    private static final Duration SAMPLE_INTERVAL = Duration.ofSeconds(10);
     private static final int MINIMUM_SAMPLE_COUNT = 3;
     private static final int MAXIMUM_SAMPLE_COUNT = 12;
 
@@ -127,7 +128,7 @@ public class AnalyticsServiceImpl implements AnalyticsService {
         int waitMinutes = queue * avgMinutes;
         int load = loadPercent(waitMinutes);
         List<SampledQueue> samples = recordSample(department.id, queue, sampledAt);
-        Forecast forecast = forecast(queue, avgMinutes, samples);
+        Forecast forecast = forecast(avgMinutes, samples);
         return new Congestion(
                 department.id,
                 department.code,
@@ -157,10 +158,7 @@ public class AnalyticsServiceImpl implements AnalyticsService {
                 forecast.points());
     }
 
-    private Forecast forecast(
-            int queue,
-            int avgMinutes,
-            List<SampledQueue> samples) {
+    private Forecast forecast(int avgMinutes, List<SampledQueue> samples) {
         long windowSeconds =
                 samples.size() < 2
                         ? 0
@@ -230,7 +228,7 @@ public class AnalyticsServiceImpl implements AnalyticsService {
                 true,
                 "基于近 20 分钟 "
                         + samples.size()
-                        + " 个真实队列样本，采用滑动平均与线性趋势外推；未纳入突发停诊、"
+                        + " 个真实队列样本（同一 10 秒区间合并为 1 点），采用滑动平均与线性趋势外推；未纳入突发停诊、"
                         + "政策调整或极端事件。",
                 windowSeconds,
                 decimal(movingAverage),
@@ -257,7 +255,17 @@ public class AnalyticsServiceImpl implements AnalyticsService {
             while (!history.isEmpty() && history.getFirst().sampledAt().isBefore(cutoff)) {
                 history.removeFirst();
             }
-            history.addLast(new SampledQueue(sampledAt, queue));
+            SampledQueue last = history.peekLast();
+            if (last != null
+                    && Duration.between(last.sampledAt(), sampledAt)
+                                    .compareTo(SAMPLE_INTERVAL)
+                            < 0) {
+                // 多窗口在同一采样区间内读取时合并：保留区间起点，以最新队列值覆盖该点。
+                history.removeLast();
+                history.addLast(new SampledQueue(last.sampledAt(), queue));
+            } else {
+                history.addLast(new SampledQueue(sampledAt, queue));
+            }
             while (history.size() > MAXIMUM_SAMPLE_COUNT) history.removeFirst();
             return new ArrayList<>(history);
         }
@@ -295,11 +303,12 @@ public class AnalyticsServiceImpl implements AnalyticsService {
                                     + " and version=?")
                         .param(slot.version)
                         .update());
+        queueSamples.clear();
         return "早高峰演示场景已重置：科室排队、3 号排班余量和布洛芬库存已恢复；业务记录与患者档案保持不变";
     }
 
     private static int loadPercent(int waitMinutes) {
-        return (int) Math.round(waitMinutes * 100.0 / 60.0);
+        return Math.floorDiv(waitMinutes * 100, 60);
     }
 
     private static String level(int waitMinutes) {

@@ -139,7 +139,10 @@ export default function AnalyticsPage({ user }: { user: User }) {
           label: '成功拦截危险处方',
           value: overview.blocked.toLocaleString('zh-CN'),
           unit: '次',
-          detail: `另有 ${overview.warned} 条风险预警待复核`,
+          detail:
+            overview.warned == null
+              ? '今日正式预警数：暂无数据'
+              : `另有 ${overview.warned} 条风险预警待复核`,
           icon: ShieldAlert,
           tone: 'red',
         },
@@ -147,7 +150,10 @@ export default function AnalyticsPage({ user }: { user: User }) {
           label: '平均省时',
           value: Number(overview.averageSavedMinutes).toFixed(1),
           unit: '分钟',
-          detail: `今日检查单累计节省 ${overview.totalSavedMinutes} 分钟`,
+          detail:
+            overview.totalSavedMinutes == null
+              ? '今日累计省时：暂无数据'
+              : `今日检查单累计节省 ${overview.totalSavedMinutes} 分钟`,
           icon: Clock3,
           tone: 'violet',
         },
@@ -342,8 +348,9 @@ export default function AnalyticsPage({ user }: { user: User }) {
               </div>
               <p className="ana-method-note">
                 <DatabaseZap size={14} />
-                口径：至少 3 个真实采样点且时间跨度满 20
-                秒才外推；样本不足显示“—”，不会把当前负荷标成预测。
+                口径：近 20 分钟最多保留 12 个点，同一科室每 10 秒合并为一个采样区间；至少
+                3 点且真实跨度满 20 秒才以滑动平均和线性趋势外推，突发停诊等事件不在模型内。
+                样本不足显示“—”，不会把当前负荷标成预测。
               </p>
               <div className="ana-insight-row">
                 <div>
@@ -442,7 +449,7 @@ export default function AnalyticsPage({ user }: { user: User }) {
               <article className={`ana-department ana-level-${item.level}`} key={item.deptId}>
                 <div className="ana-department-top">
                   <div>
-                    <span className="ana-dept-code">{item.code}</span>
+                    <span className="ana-dept-code">{item.code ?? `DEPT-${item.deptId}`}</span>
                     <h3>{item.name}</h3>
                   </div>
                   <span className={`ana-level ana-level-chip-${item.level}`}>
@@ -462,8 +469,8 @@ export default function AnalyticsPage({ user }: { user: User }) {
                   </p>
                   <p>
                     <small>单人均耗</small>
-                    <b>{item.avgServiceMinutes}</b>
-                    <em>分钟</em>
+                    <b>{item.avgServiceMinutes != null ? item.avgServiceMinutes : '暂无数据'}</b>
+                    {item.avgServiceMinutes != null && <em>分钟</em>}
                   </p>
                 </div>
                 <div className="ana-load">
@@ -479,7 +486,9 @@ export default function AnalyticsPage({ user }: { user: User }) {
                   <div>
                     <span>真实队列采样</span>
                     <b>
-                      {item.sampleCount} 点 · {item.sampleWindowSeconds} 秒
+                      {item.recentSamples.length > 0
+                        ? `${item.sampleCount} 点 · ${item.sampleWindowSeconds} 秒`
+                        : '暂无采样数据'}
                     </b>
                   </div>
                   <div
@@ -512,12 +521,24 @@ export default function AnalyticsPage({ user }: { user: User }) {
                         </div>
                       ))}
                       <div className="ana-forecast-factor">
-                        <small>峰谷系数</small>
-                        <b>{Number(item.peakValleyFactor).toFixed(2)}</b>
+                        <small>滑动均值</small>
+                        <b>
+                          {item.movingAverage != null
+                            ? `${Number(item.movingAverage).toFixed(2)} 人`
+                            : '暂无数据'}
+                        </b>
                         <span>
-                          {item.deptType in typeLabel ? typeLabel[item.deptType] : '科室'}
+                          峰谷系数{' '}
+                          {item.peakValleyFactor != null
+                            ? Number(item.peakValleyFactor).toFixed(2)
+                            : '暂无数据'}
+                          {' · '}
+                          {item.deptType && item.deptType in typeLabel
+                            ? typeLabel[item.deptType]
+                            : '科室'}
                         </span>
                       </div>
+                      <div className="ana-forecast-note">{item.forecastNote}</div>
                     </>
                   ) : (
                     <div className="ana-forecast-empty">
