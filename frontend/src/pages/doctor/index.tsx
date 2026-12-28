@@ -20,10 +20,12 @@ import {
 import {
   get,
   post,
+  getCurrentConsultation,
   ApiError,
   type Audit,
   type AuditHit,
   type Catalog,
+  type CurrentConsultation,
   type DoctorQueueItem,
   type DoctorSummary,
   type Drug,
@@ -60,7 +62,7 @@ const ruleNames: Record<string, string> = {
 export default function DoctorPage({ user }: { user: User }) {
   const [summary, setSummary] = useState<DoctorSummary>()
   const [queue, setQueue] = useState<DoctorQueueItem[]>([])
-  const [duty, setDuty] = useState<DutyStatus>('OFF_DUTY')
+  const [duty, setDuty] = useState<DutyStatus>(user.onDutyStatus ?? 'OFF_DUTY')
   const [current, setCurrent] = useState<DoctorQueueItem | null>(null)
 
   const [chiefComplaint, setChiefComplaint] = useState('')
@@ -74,17 +76,57 @@ export default function DoctorPage({ user }: { user: User }) {
   const [auditPreview, setAuditPreview] = useState<Audit | null>(null)
   const [rxResult, setRxResult] = useState<RxResult | null>(null)
   const [blocked, setBlocked] = useState<AuditHit[]>([])
+  const [blockMessage, setBlockMessage] = useState('')
 
   const [catalog, setCatalog] = useState<Catalog | null>(null)
   const [codes, setCodes] = useState<string[]>([])
   const [order, setOrder] = useState<ExamOrderView | null>(null)
   const [steps, setSteps] = useState<SavedStep[]>([])
+  const [routeError, setRouteError] = useState('')
 
   const [tab, setTab] = useState<'rx' | 'exam'>('rx')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // 接诊恢复是否已完成；未完成前不能把界面当作空闲。
+  const [consultLoaded, setConsultLoaded] = useState(false)
+  const [consultError, setConsultError] = useState('')
 
   const onDuty = duty === 'ON_DUTY'
+
+  // 切换患者时清空上一位的病历草稿、处方、审方结果、检查勾选与路线。
+  function resetPatientDraft() {
+    setChiefComplaint('')
+    setPresentIllness('')
+    setDiagnosis('')
+    setAdvice('')
+    setRecordSaved(false)
+    setLines([])
+    setAuditPreview(null)
+    setRxResult(null)
+    setBlocked([])
+    setBlockMessage('')
+    setCodes([])
+    setOrder(null)
+    setSteps([])
+    setRouteError('')
+  }
+
+  function toQueueItem(c: CurrentConsultation): DoctorQueueItem {
+    return {
+      id: c.id,
+      regNo: '',
+      patientId: c.patientId,
+      patientName: c.patientName,
+      allergyTags: c.allergyTags,
+      scheduleId: c.scheduleId,
+      deptId: 0,
+      doctorId: 0,
+      queueNumber: c.queueNumber,
+      regFee: 0,
+      status: 'WAITING',
+      checkedInAt: c.consultStart ?? '',
+    }
+  }
 
   async function refresh() {
     const [s, q] = await Promise.all([get<DoctorSummary>('/doctor/summary'), get<DoctorQueueItem[]>('/doctor/queue')])
@@ -92,13 +134,64 @@ export default function DoctorPage({ user }: { user: User }) {
     setQueue(q)
   }
 
+  // 重新查询当前接诊；失败时保持原接诊状态，绝不当作空闲。
+  async function loadCurrent(): Promise<DoctorQueueItem | null> {
+    const c = await getCurrentConsultation()
+    if (!c) {
+      setCurrent(null)
+      return null
+    }
+    const item = toQueueItem(c)
+    setCurrent(item)
+    if (c.record) {
+      setChiefComplaint(c.record.chiefComplaint ?? '')
+      setPresentIllness(c.record.presentIllness ?? '')
+      setDiagnosis(c.record.diagnosis ?? '')
+      setAdvice(c.record.advice ?? '')
+      setRecordSaved(true)
+    } else {
+      resetPatientDraft()
+      setCurrent(item)
+    }
+    return item
+  }
+
+  async function reloadConsultation() {
+    setBusy(true)
+    setError('')
+    try {
+      await Promise.all([refresh(), loadCurrent()])
+      setConsultError('')
+    } catch (e) {
+      setConsultError(e instanceof ApiError ? e.message : '接诊状态加载失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   useEffect(() => {
+    let cancelled = false
     Promise.all([refresh(), get<DrugView[]>('/pharmacy/drugs'), get<Catalog>('/scheduling/exam-items')])
       .then(([, drugList, cat]) => {
+        if (cancelled) return
         setDrugs(drugList)
         setCatalog(cat)
       })
-      .catch((e) => setError((e as Error).message))
+      .catch((e) => {
+        if (!cancelled) setError(e instanceof ApiError ? e.message : '加载失败，请刷新重试')
+      })
+    // 接诊恢复单独处理：失败不影响队列/药品展示，也不能当作空闲。
+    loadCurrent()
+      .catch((e) => {
+        if (!cancelled) setConsultError(e instanceof ApiError ? e.message : '接诊状态加载失败')
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setConsultLoaded(true)
+          setBusy(false)
+        }
+      })
+    return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -125,21 +218,17 @@ export default function DoctorPage({ user }: { user: User }) {
     setError('')
     try {
       await post(`/doctor/registrations/${item.id}/call`, {})
+      resetPatientDraft()
       setCurrent(item)
-      setRecordSaved(false)
-      setChiefComplaint('')
-      setPresentIllness('')
-      setDiagnosis('')
-      setAdvice('')
-      setLines([])
-      setAuditPreview(null)
-      setRxResult(null)
-      setBlocked([])
-      setOrder(null)
-      setSteps([])
-      await refresh()
+      await Promise.all([refresh(), loadCurrent()])
     } catch (e) {
-      fail(e)
+      if (e instanceof ApiError && e.code === 409) {
+        // 已有进行中接诊：重查当前接诊与队列，禁止自动重放写请求。
+        setError(e.message)
+        await Promise.allSettled([refresh(), loadCurrent()])
+      } else {
+        fail(e)
+      }
     } finally {
       setBusy(false)
     }
@@ -159,22 +248,39 @@ export default function DoctorPage({ user }: { user: User }) {
       })
       setRecordSaved(true)
     } catch (e) {
-      fail(e)
+      if (e instanceof ApiError && e.code === 409) {
+        setError(e.message)
+        await Promise.allSettled([refresh(), loadCurrent()])
+      } else {
+        fail(e)
+      }
     } finally {
       setBusy(false)
     }
   }
 
+  function clearPrescriptionResult() {
+    setAuditPreview(null)
+    setRxResult(null)
+    setBlocked([])
+    setBlockMessage('')
+  }
+
   function addLine() {
     const unused = drugs.find((d) => !lines.some((l) => l.drugId === d.id))
     if (!unused) return
+    clearPrescriptionResult()
     setLines([...lines, { drugId: unused.id, qty: 1, dosageUsage: '每日3次 每次1粒 饭后' }])
   }
 
+  function removeLine(index: number) {
+    clearPrescriptionResult()
+    setLines(lines.filter((_, j) => j !== index))
+  }
+
   function updateLine(index: number, change: Partial<RxLine>) {
+    clearPrescriptionResult()
     setLines(lines.map((l, i) => (i === index ? { ...l, ...change } : l)))
-    setAuditPreview(null)
-    setRxResult(null)
   }
 
   async function previewAudit() {
@@ -199,6 +305,7 @@ export default function DoctorPage({ user }: { user: User }) {
     setBusy(true)
     setError('')
     setBlocked([])
+    setBlockMessage('')
     try {
       const result = await post<RxResult>('/doctor/prescriptions', {
         regId: current.id,
@@ -209,12 +316,28 @@ export default function DoctorPage({ user }: { user: User }) {
     } catch (e) {
       if (e instanceof ApiError && e.code === 422) {
         setBlocked(e.auditHits)
+        // 无命中明细时兜底展示后端阻断原因，不能留空。
+        setBlockMessage(e.auditHits.length ? '' : e.message)
         setRxResult(null)
+      } else if (e instanceof ApiError && e.code === 409) {
+        setError(e.message)
+        await Promise.allSettled([refresh(), loadCurrent()])
       } else {
         fail(e)
       }
     } finally {
       setBusy(false)
+    }
+  }
+
+  // 只重新查询已存路线，不重复开单；路线查询失败保留已生成的检查单。
+  async function loadRoute(orderId: number) {
+    setRouteError('')
+    try {
+      const route = await get<SavedStep[]>(`/scheduling/exam-orders/${orderId}`)
+      setSteps(route)
+    } catch (e) {
+      setRouteError(e instanceof ApiError ? e.message : '路线加载失败，请重试')
     }
   }
 
@@ -228,8 +351,7 @@ export default function DoctorPage({ user }: { user: User }) {
         examCodes: codes,
       })
       setOrder(created)
-      const route = await get<SavedStep[]>(`/scheduling/exam-orders/${created.id}`)
-      setSteps(route)
+      await loadRoute(created.id)
     } catch (e) {
       fail(e)
     } finally {
@@ -243,10 +365,16 @@ export default function DoctorPage({ user }: { user: User }) {
     setError('')
     try {
       await post(`/doctor/registrations/${current.id}/finish`, {})
+      resetPatientDraft()
       setCurrent(null)
-      await refresh()
+      await Promise.all([refresh(), loadCurrent()])
     } catch (e) {
-      fail(e)
+      if (e instanceof ApiError && e.code === 409) {
+        setError(e.message)
+        await Promise.allSettled([refresh(), loadCurrent()])
+      } else {
+        fail(e)
+      }
     } finally {
       setBusy(false)
     }
@@ -310,10 +438,18 @@ export default function DoctorPage({ user }: { user: User }) {
               <h2>
                 <UserRound /> 待诊队列
               </h2>
-              <button className="link" onClick={refresh}>
+              <button className="link" onClick={reloadConsultation}>
                 <RefreshCw size={15} /> 刷新
               </button>
             </div>
+            {consultError && (
+              <div role="alert" className="mt-2">
+                <div className="caution">{consultError}，接诊状态已加载失败，叫号已禁用，请重试</div>
+                <button className="outline-btn mt-2" style={{ width: 'auto' }} disabled={busy} onClick={reloadConsultation}>
+                  <RefreshCw size={15} /> 重新加载接诊状态
+                </button>
+              </div>
+            )}
             {queue.length === 0 ? (
               <div className="empty">
                 <UsersRound size={34} /> 暂无已缴费的待诊患者
@@ -330,18 +466,18 @@ export default function DoctorPage({ user }: { user: User }) {
                       </span>
                     </div>
                     <div className="stats">
-                      {item.allergyTags ? (
+                      {(item.allergyTags ?? '').trim() ? (
                         <span className="caution" style={{ padding: '2px 8px', borderRadius: 6 }}>
                           过敏：{item.allergyTags}
                         </span>
                       ) : (
-                        <span className="hint">未记录过敏标签</span>
+                        <span className="hint">过敏史未采集，请当面核实补录</span>
                       )}
                     </div>
                     <button
                       className="primary"
                       style={{ width: 'auto', height: 36, marginTop: 10 }}
-                      disabled={!onDuty || busy}
+                      disabled={!onDuty || busy || current !== null || !consultLoaded || !!consultError}
                       onClick={() => call(item)}
                     >
                       叫号接诊
@@ -459,7 +595,7 @@ export default function DoctorPage({ user }: { user: User }) {
                         value={line.qty || ''}
                         onChange={(e) => updateLine(i, { qty: Number(e.target.value) })}
                       />
-                      <button aria-label="删除药品" onClick={() => setLines(lines.filter((_, j) => j !== i))}>
+                      <button aria-label="删除药品" onClick={() => removeLine(i)}>
                         <Trash2 size={17} />
                       </button>
                     </div>
@@ -481,7 +617,7 @@ export default function DoctorPage({ user }: { user: User }) {
                 <button className="outline-btn" style={{ width: 'auto' }} onClick={previewAudit} disabled={!validLines || busy}>
                   <ShieldCheck size={17} /> 预检
                 </button>
-                <button className="primary" style={{ width: 'auto' }} onClick={submitRx} disabled={!validLines || busy}>
+                <button className="primary" style={{ width: 'auto' }} onClick={submitRx} disabled={!validLines || busy || !!rxResult}>
                   提交处方
                 </button>
               </div>
@@ -494,7 +630,7 @@ export default function DoctorPage({ user }: { user: User }) {
                 </div>
               )}
 
-              {blocked.length > 0 && (
+              {(blocked.length > 0 || blockMessage) && (
                 <div role="alert">
                   <div className="outcome BLOCK">
                     <ShieldAlert size={20} /> 处方被前置审方阻断，未生成账单
@@ -506,6 +642,7 @@ export default function DoctorPage({ user }: { user: User }) {
                       <p className="muted">{hit.suggestion}</p>
                     </article>
                   ))}
+                  {blockMessage && <p className="hit">{blockMessage}</p>}
                 </div>
               )}
 
@@ -545,7 +682,7 @@ export default function DoctorPage({ user }: { user: User }) {
                   </div>
                 )
               })}
-              <button className="primary mt-4" onClick={submitExam} disabled={!codes.length || busy}>
+              <button className="primary mt-4" onClick={submitExam} disabled={!codes.length || busy || !!order}>
                 提交检查申请
               </button>
 
@@ -564,7 +701,21 @@ export default function DoctorPage({ user }: { user: User }) {
                     </div>
                   </div>
                   <p className="hint mt-2">检查单号 {order.orderNo} · 待缴费</p>
-                  <ol className="steps mt-4">
+                  {routeError && (
+                    <div role="alert" className="mt-3">
+                      <div className="caution">{routeError}</div>
+                      <button
+                        className="outline-btn mt-2"
+                        style={{ width: 'auto' }}
+                        disabled={busy}
+                        onClick={() => loadRoute(order.id)}
+                      >
+                        <RefreshCw size={15} /> 重新查询路线
+                      </button>
+                    </div>
+                  )}
+                  {!routeError && (
+                    <ol className="steps mt-4">
                     {steps.map((s, i) => (
                       <li key={s.examCode}>
                         <span className="dot">{i + 1}</span>
@@ -594,7 +745,8 @@ export default function DoctorPage({ user }: { user: User }) {
                         </details>
                       </li>
                     ))}
-                  </ol>
+                    </ol>
+                  )}
                 </>
               )}
             </section>
