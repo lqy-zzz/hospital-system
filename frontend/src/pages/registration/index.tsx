@@ -40,6 +40,7 @@ type Slot = {
   regFee: number
   status: 'OPEN' | 'FULL' | 'CLOSED'
   version: number
+  doctorName?: string | null
 }
 
 type Reg = {
@@ -54,6 +55,9 @@ type Reg = {
   status: 'WAITING' | 'IN_CONSULT' | 'COMPLETED' | 'CANCELLED'
   checkedInAt: string | null
   createdAt: string
+  workDate?: string | null
+  timeSlot?: Slot['timeSlot'] | null
+  doctorName?: string | null
 }
 
 type StaffUser = {
@@ -65,6 +69,8 @@ type StaffUser = {
 }
 
 type UserPage = { total: number; records: StaffUser[] }
+
+type PendingBill = { id: number; bizType: string; bizId: number; amount: number }
 
 const deptTypes: Record<Dept['deptType'], string> = {
   OUTPATIENT: '门诊科室',
@@ -112,6 +118,10 @@ export default function RegistrationPage({ user }: { user: User }) {
   const [departments, setDepartments] = useState<Dept[]>([])
   const [schedules, setSchedules] = useState<Slot[]>([])
   const [mine, setMine] = useState<Reg[]>([])
+  // null 表示未知（未取到或取失败），此时不推断缴费状态
+  const [unpaidRegs, setUnpaidRegs] = useState<Set<number> | null>(null)
+  // 退号是不可逆操作（回补号源 + 账单作废/退款），先就地二次确认再提交
+  const [confirmCancelId, setConfirmCancelId] = useState<number | null>(null)
   const [issued, setIssued] = useState<Reg[]>([])
   const [receipt, setReceipt] = useState<{ reg: Reg; slot: Slot }>()
   const [date, setDate] = useState(initialDate)
@@ -150,12 +160,36 @@ export default function RegistrationPage({ user }: { user: User }) {
   async function loadSchedules(nextDate = date, nextDept = deptId) {
     const params = new URLSearchParams({ date: nextDate })
     if (nextDept != null) params.set('deptId', String(nextDept))
-    setSchedules(await get<Slot[]>(`/schedules?${params.toString()}`))
+    const list = await get<Slot[]>(`/schedules?${params.toString()}`)
+    setSchedules(list)
+    // 排班响应已带医生姓名，登记进姓名表，患者/收费员视角也不再显示「医生 #id」
+    setDoctorNames((prev) => {
+      const next = { ...prev }
+      for (const slot of list) if (slot.doctorName) next[slot.doctorId] = slot.doctorName
+      return next
+    })
   }
 
   async function loadMine() {
     // /registrations/my 仅对 PATIENT 开放，员工代挂不得调用。
-    if (isPatient) setMine(await get<Reg[]>('/registrations/my'))
+    if (!isPatient) return
+    setMine(await get<Reg[]>('/registrations/my'))
+    await loadPending()
+  }
+
+  // 患者只知道自己有没有缴费；用待缴清单反推每张挂号单的支付状态。
+  async function loadPending() {
+    try {
+      const bills = await get<PendingBill[]>('/billing/pending')
+      const ids = new Set<number>()
+      for (const bill of bills) {
+        if (bill.bizType === 'REG' && bill.bizId != null) ids.add(bill.bizId)
+      }
+      setUnpaidRegs(ids)
+    } catch {
+      // 待缴清单不可用时不影响挂号单展示，但也不臆测缴费状态
+      setUnpaidRegs(null)
+    }
   }
 
   async function searchPatients(word = keyword) {
@@ -163,15 +197,26 @@ export default function RegistrationPage({ user }: { user: User }) {
     setPatients(await get<Patient[]>(`/patients${q ? `?keyword=${encodeURIComponent(q)}` : ''}`))
   }
 
-  async function handleError(e: unknown, refresh = true) {
+  // 409 只刷新受影响的资源，由操作者决定下一步；任何写操作都不自动重放。
+  async function handleError(
+    e: unknown,
+    refresh = true,
+    scene: 'book' | 'cancel' | 'schedule' | 'view' = 'book',
+  ) {
     const code = e instanceof ApiError ? e.code : 0
     if (code === 409) {
-      setError(`号源/排班冲突（409）：${messageOf(e)}。已刷新最新余号与挂号状态，请核对后再决定是否重新操作，系统不会自动重放挂号。`)
+      const hint =
+        scene === 'schedule'
+          ? '已刷新排班与余号。'
+          : scene === 'cancel'
+            ? '已刷新最新排班与挂号状态，请核对后再决定，系统不会自动重放退号。'
+            : scene === 'book'
+              ? '已刷新最新余号与挂号状态，请核对后重新选择排班，系统不会自动重放挂号。'
+              : ''
+      setError(`冲突（409）：${messageOf(e)}${hint ? `。${hint}` : ''}`)
       if (refresh) {
-        await Promise.allSettled([
-          loadSchedules(),
-          isPatient ? loadMine() : Promise.resolve(),
-        ])
+        // loadMine 对员工账号不发起请求；代挂回执由 cancel() 就地清理。
+        await Promise.allSettled([loadSchedules(), loadMine()])
       }
     } else if (code === 403) {
       setError(`无权限（403）：${messageOf(e)}`)
@@ -195,7 +240,8 @@ export default function RegistrationPage({ user }: { user: User }) {
           Object.fromEntries(
             users.records
               .filter((u) => u.role === 'DOCTOR')
-              .map((u) => [u.id, `${u.realName}医生`]),
+              // 种子账号 real_name 已含「医生」后缀，直接使用，避免出现「张明远医生医生」
+              .map((u) => [u.id, u.realName]),
           ),
         )
         setForm((prev) => ({
@@ -216,7 +262,7 @@ export default function RegistrationPage({ user }: { user: User }) {
       }
       await Promise.all([loadSchedules(), loadMine()])
     } catch (e) {
-      await handleError(e, false)
+      await handleError(e, false, 'view')
     } finally {
       setLoading(false)
     }
@@ -235,7 +281,7 @@ export default function RegistrationPage({ user }: { user: User }) {
     try {
       await loadSchedules(next, deptId)
     } catch (e) {
-      await handleError(e, false)
+      await handleError(e, false, 'view')
     }
   }
 
@@ -245,7 +291,7 @@ export default function RegistrationPage({ user }: { user: User }) {
     try {
       await loadSchedules(date, next)
     } catch (e) {
-      await handleError(e, false)
+      await handleError(e, false, 'view')
     }
   }
 
@@ -257,7 +303,7 @@ export default function RegistrationPage({ user }: { user: User }) {
     try {
       await loadSchedules(initialDate, null)
     } catch (e) {
-      await handleError(e, false)
+      await handleError(e, false, 'view')
     }
   }
 
@@ -292,13 +338,16 @@ export default function RegistrationPage({ user }: { user: User }) {
     setError('')
     setNotice('')
     try {
-      await post<Reg>(`/registrations/${reg.id}/cancel`, {})
-      setNotice(`挂号单 ${reg.regNo} 已退号，号源已回补；未缴账单作废，已缴账单已退款。`)
-      if (receipt?.reg.id === reg.id) setReceipt(undefined)
+      const cancelled = await post<Reg>(`/registrations/${reg.id}/cancel`, {})
+      // 员工不调用「我的挂号」，用退号响应就地更新本次代挂回执，避免重复退号。
+      setIssued((prev) => prev.map((item) => (item.id === cancelled.id ? cancelled : item)))
+      setNotice(`挂号单 ${cancelled.regNo} 已退号，号源已回补；未缴账单作废，已缴账单已退款。`)
+      if (receipt?.reg.id === cancelled.id) setReceipt(undefined)
       await Promise.allSettled([loadSchedules(), loadMine()])
     } catch (e) {
-      await handleError(e)
+      await handleError(e, true, 'cancel')
     } finally {
+      setConfirmCancelId(null)
       setBusy(false)
     }
   }
@@ -342,11 +391,15 @@ export default function RegistrationPage({ user }: { user: User }) {
         regFee,
       })
       setNotice(
-        `排班已创建：${deptById.get(dept)?.name ?? dept} · ${doctorName(doctorId)} · ${created.workDate} ${slotNames[created.timeSlot]}，共 ${created.totalQuota} 个号。`,
+        `排班已创建：${deptById.get(dept)?.name ?? dept} · ${doctorName(doctorId)} · ${created.workDate} ${slotNames[created.timeSlot]}，共 ${created.totalQuota} 个号。已切换到该日期，便于直接核对新号源。`,
       )
-      await loadSchedules(date, deptId)
+      // 新排班可能不属于当前筛选日期/科室，切到该排班所属范围再刷新，避免「建了却看不到」
+      setDate(created.workDate)
+      setDeptId(created.deptId)
+      setForm((prev) => ({ ...prev, workDate: created.workDate }))
+      await loadSchedules(created.workDate, created.deptId)
     } catch (e) {
-      await handleError(e)
+      await handleError(e, true, 'schedule')
     } finally {
       setBusy(false)
     }
@@ -400,13 +453,7 @@ export default function RegistrationPage({ user }: { user: User }) {
                 type="button"
                 disabled={!selectable}
                 aria-pressed={selectable ? active : undefined}
-                onClick={() => {
-                  if (!selectable) {
-                    setNotice(`${d.name}为${deptTypes[d.deptType]}，当前排队 ${queue} 人，不提供门诊排班。`)
-                  } else {
-                    void selectDept(active ? null : d.id)
-                  }
-                }}
+                onClick={() => void selectDept(active ? null : d.id)}
                 className={`text-left rounded-xl border p-4 transition ${
                   active
                     ? 'border-sky-400 bg-sky-50 shadow-sm'
@@ -476,13 +523,13 @@ export default function RegistrationPage({ user }: { user: User }) {
                     value={keyword}
                     onChange={(e) => setKeyword(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') void searchPatients().catch((err) => void handleError(err, false))
+                      if (e.key === 'Enter') void searchPatients().catch((err) => void handleError(err, false, 'view'))
                     }}
                   />
                   <button
                     className="outline-btn shrink-0"
                     disabled={busy}
-                    onClick={() => void searchPatients().catch((err) => void handleError(err, false))}
+                    onClick={() => void searchPatients().catch((err) => void handleError(err, false, 'view'))}
                   >
                     <Search size={15} />
                     检索
@@ -551,7 +598,7 @@ export default function RegistrationPage({ user }: { user: User }) {
                   <dt className="text-slate-500">就诊科室</dt>
                   <dd>{receiptDept?.name ?? `科室 #${receipt.reg.deptId}`}</dd>
                   <dt className="text-slate-500">接诊医生</dt>
-                  <dd>{doctorName(receipt.reg.doctorId)}</dd>
+                  <dd>{receipt.reg.doctorName ?? doctorName(receipt.reg.doctorId)}</dd>
                   <dt className="text-slate-500">排班时段</dt>
                   <dd>{selectedSlot ? `${selectedSlot.workDate} ${slotNames[selectedSlot.timeSlot]}` : '—'}</dd>
                   <dt className="text-slate-500">挂号费</dt>
@@ -650,7 +697,7 @@ export default function RegistrationPage({ user }: { user: User }) {
                       <div className="hint mt-2 flex flex-wrap gap-x-4 gap-y-1">
                         <span>排班 #{slot.id} · {slot.workDate}</span>
                         <span>挂号费 <b className="text-slate-700">{money(slot.regFee)}</b></span>
-                        <span>版本 v{slot.version}</span>
+                        {isAdmin && <span>版本 v{slot.version}（乐观锁）</span>}
                       </div>
                       <div className="mt-3">
                         <div className="flex justify-between text-xs text-slate-600 mb-1">
@@ -670,6 +717,7 @@ export default function RegistrationPage({ user }: { user: User }) {
                       <button
                         className="primary"
                         disabled={busy || full || !patient}
+                        aria-label={full ? `无余号：${dept?.name ?? ''} ${slotNames[slot.timeSlot]}` : '立即挂号'}
                         title={!patient ? (isPatient ? '未绑定本人档案' : '请先选定代挂患者') : undefined}
                         onClick={() => void book(slot)}
                       >
@@ -796,7 +844,7 @@ export default function RegistrationPage({ user }: { user: User }) {
             className="outline-btn"
             disabled={busy}
             onClick={() =>
-              void (isPatient ? loadMine() : Promise.resolve()).catch((e) => void handleError(e, false))
+              void (isPatient ? loadMine() : Promise.resolve()).catch((e) => void handleError(e, false, 'view'))
             }
           >
             <RefreshCw size={14} />
@@ -831,23 +879,62 @@ export default function RegistrationPage({ user }: { user: User }) {
                     >
                       {regStatus[reg.status]}
                     </span>
+                    {isPatient &&
+                      reg.status === 'WAITING' &&
+                      unpaidRegs &&
+                      (unpaidRegs.has(reg.id) ? (
+                        <span className="text-xs px-2 py-0.5 rounded-full bg-amber-50 text-amber-700">
+                          未缴费
+                        </span>
+                      ) : (
+                        <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
+                          已缴费
+                        </span>
+                      ))}
                     <span className="hint">{money(reg.regFee)}</span>
                   </div>
                   <p className="text-sm mt-2">
-                    {dept?.name ?? `科室 #${reg.deptId}`} · {doctorName(reg.doctorId)}
+                    {dept?.name ?? `科室 #${reg.deptId}`} · {reg.doctorName ?? doctorName(reg.doctorId)}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-1">
+                    {reg.workDate
+                      ? `${reg.workDate} ${reg.timeSlot ? slotNames[reg.timeSlot] : ''}`.trim()
+                      : `排班 #${reg.scheduleId}`}
                   </p>
                   <p className="hint mt-1 break-all">{reg.regNo}</p>
                 </div>
-                {reg.status === 'WAITING' && (
+                {reg.status === 'WAITING' && confirmCancelId !== reg.id && (
                   <button
                     className="outline-btn shrink-0"
                     style={{ color: '#be123c', borderColor: '#fecdd3' }}
                     disabled={busy}
-                    onClick={() => void cancel(reg)}
+                    onClick={() => setConfirmCancelId(reg.id)}
                   >
                     <XCircle size={15} />
                     退号
                   </button>
+                )}
+                {reg.status === 'WAITING' && confirmCancelId === reg.id && (
+                  <div className="shrink-0 w-[122px] space-y-2">
+                    <p className="text-xs text-rose-700 leading-snug">
+                      退号后号源立即回补，账单作废或退款，不可撤销。
+                    </p>
+                    <button
+                      className="primary w-full"
+                      style={{ background: '#be123c' }}
+                      disabled={busy}
+                      onClick={() => void cancel(reg)}
+                    >
+                      确定退号
+                    </button>
+                    <button
+                      className="outline-btn w-full"
+                      disabled={busy}
+                      onClick={() => setConfirmCancelId(null)}
+                    >
+                      取消
+                    </button>
+                  </div>
                 )}
               </article>
             )

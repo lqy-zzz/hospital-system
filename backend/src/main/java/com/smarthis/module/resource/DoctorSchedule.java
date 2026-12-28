@@ -1,6 +1,7 @@
 package com.smarthis.module.resource;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 
@@ -24,4 +25,8 @@ public class DoctorSchedule {
     public Integer version;
     public LocalDateTime createdAt;
     public LocalDateTime updatedAt;
+
+    // 回填展示用，非表字段：前端无需再靠账号 ID 猜医生姓名
+    @TableField(exist = false)
+    public String doctorName;
 }
