@@ -46,6 +46,7 @@
 | POST | `/api/v1/doctor/duty-status` | 医生上下班/暂停接诊打卡 | DOCTOR |
 | GET  | `/api/v1/doctor/summary` | 今日完诊数、已付待诊数与开放排班余号 | DOCTOR |
 | GET  | `/api/v1/doctor/queue` | 当前待接诊患者队列 | DOCTOR |
+| GET  | `/api/v1/doctor/current-consultation` | 恢复本人未结束的接诊和已保存病历，无接诊时 data 为 null | DOCTOR |
 | POST | `/api/v1/doctor/registrations/{regId}/call` | 叫号并切换状态为 `IN_CONSULT` | DOCTOR |
 | POST | `/api/v1/doctor/records` | 保存/更新电子病历 | DOCTOR |
 | POST | `/api/v1/doctor/prescriptions` | 开具电子处方（**内部强制先调 `/audit` 前置审方引擎**；若命中 `BLOCK` 返回 `422`） | DOCTOR |
@@ -88,6 +89,8 @@
 
 ### 7.1 登录、刷新和患者档案
 
+启动时若 `GET /auth/me` 断网、返回 403 或服务异常，保留令牌，隐藏业务页并提供重新验证和切换账号。主动切换账号会退出原会话。只有当前令牌对应的 401 可触发自动退出，旧令牌的迟到响应应忽略。
+
 `POST /auth/login` 返回的 `data.user` 和 `GET /auth/me` 返回的 `data` 采用相同的用户结构。登录仍返回顶层 `token` 和 `patientId`，兼容旧调用。以下为种子患者刷新后的字段节选。
 
 ```json
@@ -116,6 +119,10 @@ async function saveMyProfile(update: PatientUpdate) {
 3. `GET /doctor/queue` 返回 `DoctorQueueItem[]`，按排班和队列号排序。保留原挂号字段，新增 `patientName` 与 `allergyTags`。档案缺失时这两项为 `null`。标签为 null、空串或仅有空格时高亮「未采集」，请当面核实后补录。缺失标签本身不触发 422，预检 PASS 也不表示已确认无过敏。队列不附带电话和证件信息。
 4. `GET /doctor/summary` 中 `completed` 为今日已完诊数，`waiting` 使用上述待诊条件，`remainQuota` 为该医生今日所有开放排班余号之和。叫号要求医生为 `ON_DUTY`，使用挂号 ID 调用 `POST /doctor/registrations/{regId}/call`。
 5. 退号仅适用于待诊挂号。未付退号后原账单不再出现在待缴列表，旧账单不可支付。已付退号后账单为 `REFUNDED`。重复退号不能再次回补号源。
+
+6. 同一医生同时只能有一条进行中的接诊。两个窗口叫不同患者时只允许一方成功，另一方收到 409，尚未叫到的患者留在待诊队列。遇到 409 时重查打卡、当前接诊和队列，不自动重发写请求。
+7. 进入医生站、刷新及完诊后调用共享函数 `getCurrentConsultation()`。对应的 `GET /doctor/current-consultation` 从令牌取得医生身份，无需参数。成功且 `data=null` 才表示空闲。查询失败时禁用叫号并允许重试。历史遗留多条时按 `consultStart` 再按 `id` 升序逐条恢复，含跨日未结束记录。
+8. 恢复响应沿用下方队列节选的字段，`status` 为 `IN_CONSULT`，另含 `consultStart`（本地 ISO 日期时间或 null）与 `record`。病历仅返回挂号、患者和医生均匹配的已保存内容，字段为 `chiefComplaint`、`presentIllness`、`diagnosis`、`advice`，未保存时整个 `record` 为 null。每次切换挂号先清空原病历草稿、药品、审方结果、勾选检查和路线，丢弃旧挂号的迟到响应。恢复时不自动重新开单。
 
 队列单行节选中，`id` 是后续接诊使用的 `regId`。
 
@@ -163,7 +170,9 @@ async function saveMyProfile(update: PatientUpdate) {
 | `queue`、`waitMinutes`、`hourlyLoadPercent`、`level` | 科室当前人数、人数乘平均服务分钟数、等待分钟数乘 100 除以 60 向下取整、当前负荷等级。满 60 分钟为 HIGH，满 30 分钟为 MEDIUM，其余为 LOW |
 | `day`、`bizType`、`amount` | 管理员查看最近七个自然日按支付日期和 REG、RX、EXAM 分组的实收。前端按日期和类别补零 |
 
-**后续字段约定**　主干 `6c23b04` 尚未返回预警数和累计省时。共享 `Overview` 兼容看板分支拟新增的可选字段 `warned`、`totalSavedMinutes`、`generatedAt`（本地 ISO 日期时间）。预警数按当日正式处方最终状态 `WARN` 计数，累计省时与平均值取同一检查单集合求和。暂缺字段显示「暂无数据」。分时挂号量可按挂号创建时间分桶，不能当成历史队列长度。当前科室表只保存即时快照，分时队列应使用真实采样并标注采样窗口。样本不足时不提供预测，新增存储需组长统一评审。
+**后续字段约定**　旧版响应不含预警数和累计省时。共享 `Overview` 兼容看板分支拟新增的可选字段 `warned`、`totalSavedMinutes`、`generatedAt`（本地 ISO 日期时间）。预警数按当日正式处方最终状态 `WARN` 计数，累计省时与平均值取同一检查单集合求和。暂缺字段显示「暂无数据」。分时挂号量可按挂号创建时间分桶，不能当成历史队列长度。当前科室表只保存即时快照，分时队列应使用真实采样并标注采样窗口。样本不足时不提供预测，新增存储需组长统一评审。
+
+**拥堵预测兼容**　对 `GET /analytics/dept-congestion` 的数组调用 `rows.map(normalizeCongestion)`。旧响应保留即时数据并返回空样本和空预测。扩展响应的 `recentSamples` 每点包含 `sampledAt` 和 `queue`，如提供 `sampleCount` 须与数组长度一致。仅当服务端 `forecastAvailable=true`、至少 3 点且 `sampleWindowSeconds ≥ 20`、`forecast` 依次含第 1、2 小时的有效人数与等待分钟数时展示预测。当前和预测负荷率均向下取整。服务端应按科室和时间间隔采样，避免多个窗口轮询挤掉历史。
 
 管理员重置只恢复种子队列、3 号排班余量和布洛芬库存，保留业务记录。不会重设过敏标签或排班日期。连续演示按前后增量核账。
 
