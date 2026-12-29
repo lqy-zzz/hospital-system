@@ -1,5 +1,6 @@
 package com.smarthis.common;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Profile;
@@ -13,16 +14,21 @@ import java.nio.charset.StandardCharsets;
 
 import javax.sql.DataSource;
 
-/** 本机团队实训。只初始化全新的 H2 库，不覆盖团队注册的数据。 */
+/** 团队实训。只初始化全新的 H2 库，不覆盖团队注册的数据。 */
 @Component
 @Profile("team")
 public class TeamInitializer implements ApplicationRunner {
     private final DataSource dataSource;
     private final BCryptPasswordEncoder passwords;
+    private final String initialPassword;
 
-    public TeamInitializer(DataSource dataSource, BCryptPasswordEncoder passwords) {
+    public TeamInitializer(
+            DataSource dataSource,
+            BCryptPasswordEncoder passwords,
+            @Value("${smarthis.initial-admin-password}") String initialPassword) {
         this.dataSource = dataSource;
         this.passwords = passwords;
+        this.initialPassword = initialPassword;
     }
 
     @Override
@@ -57,7 +63,7 @@ public class TeamInitializer implements ApplicationRunner {
                         new ResourceDatabasePopulator(new ClassPathResource("team-catalog.sql"));
                 catalog.setSqlScriptEncoding("UTF-8");
                 catalog.populate(connection);
-                insert.setString(1, passwords.encode("123456"));
+                insert.setString(1, passwords.encode(initialPassword));
                 insert.executeUpdate();
                 connection.commit();
             } catch (Exception error) {

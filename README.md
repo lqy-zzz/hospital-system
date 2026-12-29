@@ -7,6 +7,8 @@
 
 ## 临床工作台 v1.3
 
+云主机实训可参考[云端团队部署和打包说明](tools/cloud/README.md)。启动包不含本地团队账号、密钥或业务数据。
+
 医生从门诊服务队列进入患者全景，在同一页核对过敏史、录入体征、撰写病历、预检并提交处方、申请检查。分诊和病历助手默认使用本地规则，仅用于虚构病例实训。医生确认后才更新优先级或保存病历。
 
 - [局域网共用团队库](docs/QUICKSTART.md#局域网共用团队库) · [团队自行注册与持久化启动](docs/QUICKSTART.md#团队自行注册) · [团队登录页](docs/verification/accounts/team-login.png) · [门诊和服务队列](docs/verification/accounts/team-departments.png)

@@ -8,5 +8,6 @@ spring:
     init:
       mode: never
 smarthis:
+  initial-admin-password: ${HIS_INITIAL_ADMIN_PASSWORD:123456}
   demo-sms: true
   demo-data: false

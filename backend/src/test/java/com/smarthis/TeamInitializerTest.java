@@ -23,7 +23,8 @@ class TeamInitializerTest {
                                 + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE",
                         "sa",
                         "");
-        var initializer = new TeamInitializer(source, new BCryptPasswordEncoder());
+        var encoder = new BCryptPasswordEncoder();
+        var initializer = new TeamInitializer(source, encoder, "InitialTestOnly");
         initializer.run(null);
         var db = JdbcClient.create(source);
         assertThat(db.sql("select username from sys_user").query(String.class).list())
@@ -57,12 +58,18 @@ class TeamInitializerTest {
         }
         db.sql(
                         "insert into sys_user(username,password_hash,real_name,role) values"
-                            + " ('staff','test','测试员工','DOCTOR')")
+                                + " ('staff','test','测试员工','DOCTOR')")
                 .update();
         db.sql("update department set current_queue_count=2 where id=1").update();
-        initializer.run(null);
+        new TeamInitializer(source, encoder, "ChangedTestOnly").run(null);
         assertThat(db.sql("select username from sys_user").query(String.class).list())
                 .containsExactlyInAnyOrder("admin", "staff");
+        String hash =
+                db.sql("select password_hash from sys_user where username='admin'")
+                        .query(String.class)
+                        .single();
+        assertThat(encoder.matches("InitialTestOnly", hash)).isTrue();
+        assertThat(encoder.matches("123456", hash)).isFalse();
         assertThat(
                         db.sql("select current_queue_count from department where id=1")
                                 .query(Integer.class)

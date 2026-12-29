@@ -46,6 +46,8 @@ desktop.ini
 # H2 local files
 *.mv.db
 *.trace.db
+**/data/admin-password
+**/data/invite
 
 # Local agent / tool scratch
 .tools.local/
