@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Plus } from 'lucide-react'
 import { get, post, type User, type Patient } from '../api'
 import { chart } from './navigation'
 export function Finder({ cashier }: { cashier: boolean }) {
@@ -220,7 +221,130 @@ function AccountAction({
     </dialog>
   )
 }
+function NewClinic({ close, onCreated }: { close: () => void; onCreated: (unit: Unit) => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    dialog.current?.showModal()
+  }, [])
+
+  async function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy) return
+    const form = new FormData(event.currentTarget)
+    const name = String(form.get('name')).trim()
+    const building = String(form.get('building')).trim()
+    if (!name || !building) return setError('请填写门诊名称和楼栋。')
+    setBusy(true)
+    setError('')
+    try {
+      const unit = await post<Unit>('/departments', {
+        name,
+        building,
+        deptType: 'OUTPATIENT',
+        floorNo: Number(form.get('floorNo')),
+        zoneIndex: Number(form.get('zoneIndex')),
+        avgServiceMinutes: Number(form.get('avgServiceMinutes')),
+      })
+      onCreated(unit)
+    } catch (e) {
+      setError((e as Error).message)
+      setBusy(false)
+    }
+  }
+
+  return (
+    <dialog
+      ref={dialog}
+      className="overlay"
+      aria-labelledby="new-clinic-title"
+      onCancel={(e) => {
+        e.preventDefault()
+        if (!busy) close()
+      }}
+    >
+      <form onSubmit={create}>
+        <h2 id="new-clinic-title">新增门诊</h2>
+        <p className="hint my-3">
+          创建后可在医生审核时分配此门诊。安排医生出诊并放号后，患者即可挂号。
+        </p>
+        <fieldset className="grid min-w-0 gap-4" disabled={busy}>
+          <label>
+            门诊名称
+            <input
+              name="name"
+              className="entry mt-1"
+              required
+              maxLength={60}
+              placeholder="例如，儿科门诊"
+            />
+          </label>
+          <label>
+            楼栋
+            <input
+              name="building"
+              className="entry mt-1"
+              required
+              maxLength={30}
+              defaultValue="门诊楼"
+            />
+          </label>
+          <div className="grid grid-cols-2 gap-4">
+            <label>
+              楼层
+              <input
+                name="floorNo"
+                type="number"
+                className="entry mt-1"
+                required
+                min={1}
+                max={99}
+                defaultValue={1}
+              />
+            </label>
+            <label>
+              分区（1–10）
+              <input
+                name="zoneIndex"
+                type="number"
+                className="entry mt-1"
+                required
+                min={1}
+                max={10}
+                defaultValue={1}
+              />
+            </label>
+          </div>
+          <label>
+            平均接诊时长（分钟）
+            <input
+              name="avgServiceMinutes"
+              className="entry mt-1"
+              type="number"
+              min={1}
+              max={1440}
+              required
+              defaultValue={10}
+            />
+          </label>
+          {error && <p role="alert">{error}</p>}
+          <div className="actions justify-end">
+            <button type="button" className="outline-btn" onClick={close}>
+              取消
+            </button>
+            <button type="submit" className="solid">
+              {busy ? '正在创建…' : '创建门诊'}
+            </button>
+          </div>
+        </fieldset>
+      </form>
+    </dialog>
+  )
+}
+
 export function Administration() {
+  const [adding, setAdding] = useState(false)
   const [rows, setRows] = useState<ManagedUser[]>([]),
     [units, setUnits] = useState<Unit[]>([]),
     [selected, select] = useState<{ user: ManagedUser; deleting: boolean } | null>(null),
@@ -256,7 +380,31 @@ export function Administration() {
   }, [page, revision])
   return (
     <section className="panel">
-      <h2>系统管理</h2>
+      <div className="flex items-center justify-between gap-3">
+        <h2>系统管理</h2>
+        <button
+          className="solid"
+          onClick={() => {
+            notify('')
+            setAdding(true)
+          }}
+        >
+          <Plus size={16} aria-hidden="true" />
+          新增门诊
+        </button>
+      </div>
+      {adding && (
+        <NewClinic
+          close={() => setAdding(false)}
+          onCreated={(unit) => {
+            setAdding(false)
+            setUnits((list) => [...list.filter((item) => item.id !== unit.id), unit])
+            notify(`已创建「${unit.name}」，审核医生时可在所属科室中选择。`)
+            reload((n) => n + 1)
+            window.dispatchEvent(new Event('his:departments'))
+          }}
+        />
+      )}
       <div className="actions">
         <p className="hint">员工通过身份审核后方可登录。发放重置码前请核对账号和姓名。</p>
         <button className="textlink" onClick={() => reload((n) => n + 1)}>

@@ -43,7 +43,8 @@ public class AuditService {
 
     public Report check(long patientId, List<Item> items) {
         long start = System.nanoTime();
-        var patient = found(patients.selectById(patientId));
+        var patient = patients.selectOne(PatientProfileMapper.directory().eq("id", patientId));
+        require(patient != null, 404, "患者档案不存在或已归档，请重新选择患者");
         Set<String> tags =
                 Arrays.stream(Objects.toString(patient.allergyTags, "").split("[,，]"))
                         .map(String::trim)

@@ -113,7 +113,9 @@ export default function Shell({ user, logout }: { user: User; logout: () => void
     [open, expand] = useState(false),
     [popup, show] = useState('')
   const [me, identify] = useState(user),
-    [clinics, setClinics] = useState<{ id: number; name: string; deptType: string }[]>([]),
+    [clinics, setClinics] = useState<
+      { id: number; name: string; deptType: string; enabled: boolean }[]
+    >([]),
     [clinic, change] = useState(0)
   const dialog = useRef<HTMLDialogElement>(null)
   const visible = menu.filter((m) => m.roles.includes(user.role))
@@ -153,11 +155,26 @@ export default function Shell({ user, logout }: { user: User; logout: () => void
       choose(0)
       window.scrollTo(0, 0)
     }
+    let revision = 0
+    function refreshClinics() {
+      const request = ++revision
+      get<typeof clinics>('/departments')
+        .then((rows) => {
+          if (request === revision)
+            setClinics(rows.filter((r) => r.enabled && r.deptType === 'OUTPATIENT'))
+        })
+        .catch(() => {
+          if (request === revision) setClinics([])
+        })
+    }
     window.addEventListener('popstate', navigate)
-    get<typeof clinics>('/departments')
-      .then((rows) => setClinics(rows.filter((r) => r.deptType === 'OUTPATIENT')))
-      .catch(() => setClinics([]))
-    return () => window.removeEventListener('popstate', navigate)
+    window.addEventListener('his:departments', refreshClinics)
+    refreshClinics()
+    return () => {
+      revision++
+      window.removeEventListener('popstate', navigate)
+      window.removeEventListener('his:departments', refreshClinics)
+    }
   }, [])
   useEffect(() => {
     if (popup) dialog.current?.showModal()

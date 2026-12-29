@@ -308,6 +308,89 @@ class AccountAccessTest extends IntegrationTest {
     }
 
     @Test
+    void newOutpatientClinicRequiresAdminAndIsAvailableForDoctorReview() throws Exception {
+        String admin = login("admin");
+        String clinic =
+                """
+                {"deptType":"OUTPATIENT","name":" 儿科测试门诊 ","building":"二号楼",
+                 "floorNo":3,"zoneIndex":2,"avgServiceMinutes":12}
+                """;
+        request(login("dr_zhang"), "/departments", clinic, 403);
+        request(login("patient1"), "/departments", clinic, 403);
+        request(admin, "/departments", clinic.replace("儿科测试门诊", " "), 400);
+        request(admin, "/departments", clinic.replace("二号楼", " "), 400);
+        request(admin, "/departments", clinic.replace(":3", ":0"), 400);
+        request(admin, "/departments", clinic.replace(":2", ":11"), 400);
+        request(admin, "/departments", clinic.replace(":12", ":0"), 400);
+        var created = request(admin, "/departments", clinic, 200);
+        assertThat(created.path("name").asString()).isEqualTo("儿科测试门诊");
+        assertThat(created.path("enabled").asBoolean()).isTrue();
+        assertThat(created.path("currentQueueCount").asInt()).isZero();
+        assertThat(created.path("code").asString()).hasSize(32);
+        request(admin, "/departments", clinic.replace(" 儿科测试门诊 ", "儿科测试门诊"), 409);
+        String application = signup("13800000777", "DOCTOR");
+        var doctor = request(null, "/auth/signup", application, 200);
+        long dept = created.path("id").asLong();
+        request(
+                admin,
+                "/admin/users/" + doctor.path("id").asLong() + "/review",
+                "{\"approve\":true,\"deptId\":" + dept + "}",
+                200);
+        var session = loginFromSignup(application);
+        assertThat(session.path("user").path("deptId").asLong()).isEqualTo(dept);
+    }
+
+    private JsonNode loginFromSignup(String application) throws Exception {
+        var input = json.readTree(application);
+        String body = credentials(input.path("phone").asString(), input.path("password").asString());
+        return request(null, "/auth/login", body, 200);
+    }
+
+    @Test
+    void directoryHidesDeletedAccountsButPreservesWalkInsAndNewRegistrations() throws Exception {
+        String admin = login("admin");
+        String phone = "13800000776";
+        String profile = "{\"name\":\"WalkIn\",\"gender\":\"OTHER\",\"phone\":\"" + phone + "\"}";
+        var walkIn = request(admin, "/patients", profile, 200);
+        String application = verifiedSignup(phone).replace("新用户", "ArchivedPatient");
+        var user = request(null, "/auth/signup", application, 200);
+        String byPhone = "/patients?keyword=" + phone;
+        assertThat(request(admin, byPhone, null, 200).size()).isEqualTo(2);
+        var session = loginFromSignup(application);
+        String path = "/patients/" + session.path("patientId").asLong();
+        String card = request(admin, path, null, 200).path("patientNo").asString();
+        String audit = "{\"patientId\":" + session.path("patientId").asLong()
+                + ",\"items\":[{\"drugId\":1,\"qty\":1}]}";
+        request(admin, "/audit/prescription", audit, 200);
+        request(
+                admin,
+                "/admin/users/" + user.path("id").asLong() + "/delete",
+                "{\"username\":\"" + phone + "\"}",
+                200);
+        for (String token : java.util.List.of(admin, login("dr_zhang"), login("cashier1"))) {
+            assertThat(request(token, "/patients", null, 200).toString()).doesNotContain(card);
+            assertThat(request(token, "/patients?keyword=" + card, null, 200).size()).isZero();
+            assertThat(request(token, "/patients?keyword=ArchivedPatient", null, 200).size())
+                    .isZero();
+            var matches = request(token, byPhone, null, 200);
+            assertThat(matches.size()).isEqualTo(1);
+            assertThat(matches.get(0).path("id").asLong()).isEqualTo(walkIn.path("id").asLong());
+        }
+        exchange(
+                admin, put("/api/v1" + path).contentType("application/json").content(profile), 409);
+        request(admin, path + "/history", null, 200);
+        request(admin, "/audit/prescription", audit, 404);
+        request(login("pharm1"), "/audit/prescription", audit, 404);
+        String replacement = verifiedSignup(phone);
+        request(null, "/auth/signup", replacement, 200);
+        var current = request(admin, byPhone, null, 200);
+        assertThat(current.size()).isEqualTo(2);
+        assertThat(current.toString()).doesNotContain(card);
+        var fresh = loginFromSignup(replacement);
+        request(fresh.path("token").asString(), path + "/history", null, 403);
+    }
+
+    @Test
     void pendingApplicationsUseReviewAndApprovedStaffCanBeDeleted() throws Exception {
         String admin = login("admin");
         String phone = "13800000774";

@@ -11,6 +11,7 @@ import jakarta.validation.constraints.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.*;
 
@@ -37,9 +38,43 @@ public class ResourceServiceImpl implements ResourceService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Department save(Department input) {
+        if (input.name != null) input.name = input.name.strip();
         require(
-                input.name != null
-                        && input.code != null
+                input.name != null && !input.name.isEmpty() && input.name.length() <= 60,
+                400,
+                "科室名称需为 1 至 60 个字符");
+        if (input.building != null) {
+            input.building = input.building.strip();
+            require(
+                    !input.building.isEmpty() && input.building.length() <= 30,
+                    400,
+                    "楼栋名称需为 1 至 30 个字符");
+        }
+        if ("OUTPATIENT".equals(input.deptType) && input.id == null) {
+            require(
+                    input.floorNo == null || input.floorNo >= 1 && input.floorNo <= 99,
+                    400,
+                    "门诊楼层需在 1 至 99 之间");
+            require(
+                    departments.selectCount(new QueryWrapper<Department>().eq("name", input.name))
+                            == 0,
+                    409,
+                    "已有同名科室，请核对门诊名称");
+            if (input.code == null) {
+                // 同名创建请求生成相同编码，由数据库唯一约束兜底。
+                input.code =
+                        UUID.nameUUIDFromBytes(
+                                        input.name
+                                                .toUpperCase(Locale.ROOT)
+                                                .getBytes(StandardCharsets.UTF_8))
+                                .toString()
+                                .replace("-", "");
+            }
+        }
+        require(
+                input.code != null
+                        && !input.code.isBlank()
+                        && input.code.length() <= 32
                         && input.deptType != null
                         && Set.of("OUTPATIENT", "EXAM", "PHARMACY", "CASHIER")
                                 .contains(input.deptType),
