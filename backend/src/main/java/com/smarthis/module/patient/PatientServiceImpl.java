@@ -38,14 +38,16 @@ public class PatientServiceImpl implements PatientService {
 
     @Override
     public List<Summary> search(String keyword) {
-        var query = new QueryWrapper<PatientProfile>();
+        var query = PatientProfileMapper.directory();
         if (keyword != null && !keyword.isBlank()) {
             var text = keyword.trim();
-            query.like("name", text)
-                    .or()
-                    .like("patient_no", text)
-                    .or()
-                    .like("phone", text);
+            query.and(
+                    q ->
+                            q.like("name", text)
+                                    .or()
+                                    .like("patient_no", text)
+                                    .or()
+                                    .like("phone", text));
         }
         return patients.selectList(query.orderByAsc("id")).stream()
                 .map(
@@ -85,7 +87,8 @@ public class PatientServiceImpl implements PatientService {
         detail(id);
         var p = copy(input);
         p.id = id;
-        changed(patients.updateById(p));
+        // 已打开的维护窗口也不能写回已归档的患者资料。
+        changed(patients.update(p, PatientProfileMapper.directory().eq("id", id)));
         return patients.selectById(id);
     }
 

@@ -10,7 +10,16 @@ import {
   Trash2,
   UserRound,
 } from 'lucide-react'
-import { get, post, type Audit, type Drug, type Item, type Patient, type User } from '../../api'
+import {
+  ApiError,
+  get,
+  post,
+  type Audit,
+  type Drug,
+  type Item,
+  type Patient,
+  type User,
+} from '../../api'
 
 // 场景中的数字仅与演示种子对应。团队库的同号档案、药品含义不同。
 export async function hasDemoCases() {
@@ -72,6 +81,29 @@ export default function AuditPage({ user }: { user: User }) {
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false))
   }, [pharmacist])
+  useEffect(() => {
+    if (pharmacist || busy || loading) return
+    let latest = 0
+    async function refreshPatients() {
+      const request = ++latest
+      try {
+        const rows = await get<Patient[]>('/patients')
+        if (request !== latest) return
+        setPatients(rows)
+        if (id && !rows.some((row) => row.id === id)) {
+          edit(0, [])
+          setError('原患者档案已不可用，请重新选择患者')
+        }
+      } catch (e) {
+        if (request === latest) setError((e as Error).message)
+      }
+    }
+    window.addEventListener('focus', refreshPatients)
+    return () => {
+      latest++
+      window.removeEventListener('focus', refreshPatients)
+    }
+  }, [id, pharmacist, busy, loading])
   function edit(patientId: number, lines: Item[]) {
     select(patientId)
     setItems(lines)
@@ -85,6 +117,10 @@ export default function AuditPage({ user }: { user: User }) {
     try {
       show(await post<Audit>('/audit/prescription', { patientId: id, items }))
     } catch (e) {
+      if (e instanceof ApiError && e.code === 404) {
+        setPatients((rows) => rows.filter((row) => row.id !== id))
+        edit(0, [])
+      }
       setError((e as Error).message)
     } finally {
       setBusy(false)
