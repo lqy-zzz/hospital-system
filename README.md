@@ -5,9 +5,9 @@
 
 ---
 
-## SmartHIS v3.0.0
+## SmartHIS v3.0.1
 
-[正式版下载](https://github.com/lqy-zzz/hospital-system/releases/tag/v3.0.0) · [六人分支整合与验收记录](docs/verification/v3.0.0.md)
+[正式版下载](https://github.com/lqy-zzz/hospital-system/releases/tag/v3.0.1) · [账号管理](docs/QUICKSTART.md#删除账号) · [v3.0.0 六人分支整合与验收记录](docs/verification/v3.0.0.md)
 
 本版沿用临床工作台 v1.3 的界面与数据库迁移编号。团队环境请使用虚构资料，模拟验证码会在页面显示。
 

@@ -257,6 +257,80 @@ class AccountAccessTest extends IntegrationTest {
         return "{\"phone\":\"" + phone + "\"}";
     }
 
+    @Test
+    void deletionRequiresAdminAndConfirmationAndPreservesVisitHistory() throws Exception {
+        String admin = login("admin");
+        String phone = "13800000773";
+        long id = request(null, "/auth/signup", verifiedSignup(phone), 200).path("id").asLong();
+        String body = credentials(phone, "Example123");
+        var session = request(null, "/auth/login", body, 200);
+        String token = session.path("token").asString();
+        long profile = session.path("patientId").asLong();
+        String path = "/admin/users/" + id;
+        String confirm = "{\"username\":\"" + phone + "\"}";
+        request(token, path + "/delete", confirm, 403);
+        request(admin, "/admin/users/1/delete", "{\"username\":\"admin\"}", 403);
+        request(admin, path + "/delete", "{\"username\":\"other\"}", 409);
+        String resetCode = request(admin, path + "/reset-code", "{}", 200).path("code").asString();
+        String sms = request(null, SMS, phoneBody(phone), 200).path("demoCode").asString();
+        String booking = "{\"patientId\":" + profile + ",\"scheduleId\":1}";
+        long reg = request(token, "/registrations", booking, 200).path("id").asLong();
+        request(admin, path + "/delete", confirm, 409);
+        request(admin, "/admin/users/2/delete", "{\"username\":\"dr_zhang\"}", 409);
+        assertThat(
+                        db.sql("select status from doctor_schedule where id=1")
+                                .query(String.class)
+                                .single())
+                .isEqualTo("OPEN");
+        request(token, "/registrations/" + reg + "/cancel", "{}", 200);
+        request(admin, path + "/delete", confirm, 200);
+        request(admin, path + "/delete", confirm, 404);
+        request(admin, path + "/reset-code", "{}", 409);
+        request(token, "/auth/me", null, 401);
+        request(null, "/auth/login", body, 401);
+        request(null, "/auth/reset-password", reset(phone, resetCode), 400);
+        assertThat(request(admin, "/admin/users?size=100", null, 200).toString())
+                .doesNotContain(phone, "deleted-");
+        request(admin, "/registrations", booking, 409);
+        assertThat(
+                        db.sql(
+                                        "select count(*) from billing_record where reg_id=? and"
+                                            + " patient_id=?")
+                                .params(reg, profile)
+                                .query(Long.class)
+                                .single())
+                .isEqualTo(1);
+        long newId = request(null, "/auth/signup", verifiedSignup(phone), 200).path("id").asLong();
+        assertThat(newId).isNotEqualTo(id);
+        request(null, SMS + "/reset", smsReset(phone, sms), 400);
+        assertThat(request(null, "/auth/login", body, 200).path("patientId").asLong())
+                .isNotEqualTo(profile);
+    }
+
+    @Test
+    void pendingApplicationsUseReviewAndApprovedStaffCanBeDeleted() throws Exception {
+        String admin = login("admin");
+        String phone = "13800000774";
+        long id = request(null, "/auth/signup", signup(phone, "DOCTOR"), 200).path("id").asLong();
+        String path = "/admin/users/" + id;
+        String confirm = "{\"username\":\"" + phone + "\"}";
+        request(admin, path + "/delete", confirm, 409);
+        request(admin, path + "/review", "{\"approve\":true,\"deptId\":1}", 200);
+        db.sql(
+                        "insert into doctor_schedule(doctor_id,dept_id,work_date,time_slot) values"
+                            + " (?,1,current_date,'AM')")
+                .param(id)
+                .update();
+        request(admin, path + "/delete", confirm, 200);
+        assertThat(
+                        db.sql("select status from doctor_schedule where doctor_id=?")
+                                .param(id)
+                                .query(String.class)
+                                .single())
+                .isEqualTo("CLOSED");
+        request(null, "/auth/login", credentials(phone, "Example123"), 401);
+    }
+
     private String smsReset(String phone, String code) {
         return reset(phone, code).replace("username", "phone");
     }

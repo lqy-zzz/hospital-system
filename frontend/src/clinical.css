@@ -91,6 +91,15 @@
 .textlink:not(:disabled):hover {
   text-decoration: underline;
 }
+.o3 .textlink.delete-account {
+  color: var(--danger);
+}
+.o3 .solid.delete-account {
+  background: var(--danger);
+}
+.o3 .solid.delete-account:not(:disabled):hover {
+  background: #a2191f;
+}
 .o3 h1 {
   font-size: 24px;
   line-height: 1.4;

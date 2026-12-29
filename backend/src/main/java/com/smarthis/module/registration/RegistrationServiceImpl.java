@@ -42,7 +42,18 @@ public class RegistrationServiceImpl implements RegistrationService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Registration book(long patientId, long scheduleId) {
-        found(patients.selectById(patientId));
+        var profile = found(patients.selectById(patientId));
+        if (profile.userId != null) {
+            // 与账号删除互斥。窗口单独建档的患者无需登录账号。
+            require(
+                    db.sql("select id from sys_user where id=? and enabled=1 for update")
+                            .param(profile.userId)
+                            .query(Long.class)
+                            .optional()
+                            .isPresent(),
+                    409,
+                    "患者账号已失效，请重新核对档案");
+        }
         var slot = found(schedules.selectById(scheduleId));
         require(!slot.workDate.isBefore(LocalDate.now()), 409, "排班已过期");
         changed(schedules.book(scheduleId, slot.version));

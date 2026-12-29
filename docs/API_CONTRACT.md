@@ -28,6 +28,7 @@
 | POST | `/api/v1/auth/reset-password` | 使用一次性重置码更换密码 | 公开 |
 | POST | `/api/v1/admin/users/{id}/review` | 审核尚未启用的员工申请 | ADMIN |
 | POST | `/api/v1/admin/users/{id}/reset-code` | 核验身份后为非管理员签发单次重置码 | ADMIN |
+| POST | `/api/v1/admin/users/{id}/delete` | 请求体 `{"username":"待删除的登录账号"}`，成功返回 `data=true` | ADMIN |
 | GET  | `/api/v1/auth/me` | 获取当前登录用户信息 | 已登录 |
 | GET  | `/api/v1/admin/users` | 分页查看用户列表 | ADMIN |
 | POST | `/api/v1/admin/users` | 新增医护/收费/药房账号 | ADMIN |
@@ -43,6 +44,8 @@
 - 注册返回账号信息，不返回令牌。PATIENT 额外必填 6 位字符串 `code`，验证成功后自动创建独立档案，禁止按同号匹配既有病历。DOCTOR、CASHIER、PHARMACIST 的申请初始为 `enabled=false, pendingReview=true`，密码正确但未审核时登录返回 403。ADMIN 不接受自助注册。兼容接口 `/auth/register` 始终只创建患者，必须同时提交 `phone` 和 `code`，手机号形式的 username 必须与 phone 相同。既有账号继续按原用户名登录。
 - 管理员向 `/admin/users/{id}/review` 提交 `{"approve":true,"deptId":1}`。系统只允许对应角色的开放门诊、收费、药房科室。提交 `{"approve":false}` 仅撤销待审申请，允许重新注册。状态冲突返回 409。
 - 管理员核验身份后调用 `/admin/users/{id}/reset-code`，仅面向已启用的非管理员。响应含 `code` 和 `expiresInMinutes`，有效期 15 分钟，重新签发立即覆盖旧码。数据库只保存摘要和失效时间。
+- 删除账号时服务端核对 ID 和完整登录账号。管理员或本人返回 403，待审核申请、账号不匹配、仍在候诊或接诊返回 409，已删除或不存在返回 404。待审核员工可驳回。删除医生会关闭当天和以后的排班。
+- 删除会清除登录凭据、重置码及账号手机号，吊销会话并移出账号列表。原用户 ID 和姓名保留以便追溯业务，患者档案及账单不删除。手机号重新注册后获得全新 ID 和独立档案。原档案不再用于新挂号。团队入口不开放管理接口。
 - 用户提交 `POST /auth/reset-password`，必填 `username`、`code` 和新密码 `password`。无效或过期统一返回 400。成功返回 true，原子消费重置码并递增凭据版本，旧令牌下次请求返回 401。
 
 ### 1.2 本机患者模拟短信
