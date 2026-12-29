@@ -12,6 +12,13 @@ import {
 } from 'lucide-react'
 import { get, post, type Audit, type Drug, type Item, type Patient, type User } from '../../api'
 
+// 场景中的数字仅与演示种子对应。团队库的同号档案、药品含义不同。
+export async function hasDemoCases() {
+  return get<{ demoData: boolean }>('/auth/reset-options')
+    .then((options) => options.demoData === true)
+    .catch(() => false)
+}
+
 export const cases: [string, number, Item[]][] = [
   ['过敏阻断', 1, [{ drugId: 1, qty: 1 }]],
   [
@@ -42,8 +49,10 @@ const rules: Record<string, string> = {
 export default function AuditPage({ user }: { user: User }) {
   const [drugs, setDrugs] = useState<Drug[]>([])
   const [patients, setPatients] = useState<Patient[]>([])
-  const [id, select] = useState(1)
-  const [items, setItems] = useState(cases[0][2])
+  const [demo, setDemo] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [id, select] = useState(0)
+  const [items, setItems] = useState<Item[]>([])
   const [result, show] = useState<Audit>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -52,12 +61,16 @@ export default function AuditPage({ user }: { user: User }) {
     Promise.all([
       get<Drug[]>('/pharmacy/drugs'),
       pharmacist ? Promise.resolve([]) : get<Patient[]>('/patients'),
+      hasDemoCases(),
     ])
-      .then(([list, profiles]) => {
+      .then(([list, profiles, enabled]) => {
         setDrugs(list)
         setPatients(profiles)
+        setDemo(enabled)
+        if (enabled) edit(cases[0][1], cases[0][2])
       })
       .catch((e) => setError(e.message))
+      .finally(() => setLoading(false))
   }, [pharmacist])
   function edit(patientId: number, lines: Item[]) {
     select(patientId)
@@ -96,19 +109,22 @@ export default function AuditPage({ user }: { user: User }) {
           <p>使用实训规则预检处方，不会提交医嘱或扣减库存</p>
         </div>
       </div>
-      <fieldset disabled={busy}>
-        <div className="scenarios">
-          <b>演示场景</b>
-          {cases.map(([label, patientId, lines]) => (
-            <button
-              key={label}
-              aria-pressed={patientId === id && lines === items}
-              onClick={() => edit(patientId, lines)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+      <fieldset disabled={busy || loading}>
+        {demo && (
+          <div className="scenarios">
+            <b>演示场景</b>
+            {cases.map(([label, patientId, lines]) => (
+              <button
+                key={label}
+                aria-pressed={patientId === id && lines === items}
+                onClick={() => edit(patientId, lines)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+        {loading && <p role="status">正在加载审方资料…</p>}
         {error && <div role="alert">{error}</div>}
         <div className="columns audit">
           <section className="panel">
@@ -136,7 +152,7 @@ export default function AuditPage({ user }: { user: User }) {
               >
                 {!patient && (
                   <option value={id} disabled>
-                    请选择有效患者
+                    请选择患者
                   </option>
                 )}
                 {patients.map((p) => (
@@ -145,6 +161,9 @@ export default function AuditPage({ user }: { user: User }) {
                   </option>
                 ))}
               </select>
+            )}
+            {!loading && !error && !pharmacist && !patients.length && (
+              <p className="hint mt-3">暂无患者，请先在患者名录建档或由患者注册。</p>
             )}
             {patient && (
               <p className={patient.allergyTags ? 'caution mt-3' : 'hint mt-3'}>
@@ -166,6 +185,9 @@ export default function AuditPage({ user }: { user: User }) {
                 添加药品
               </button>
             </div>
+            {!loading && !error && !drugs.length && (
+              <p className="hint mt-3">暂无药品，请先在西药房发药页新增药品。</p>
+            )}
             {items.map((item, i) => {
               const drug = drugs.find((d) => d.id === item.drugId)
               function update(change: Partial<Item>) {
@@ -240,7 +262,7 @@ export default function AuditPage({ user }: { user: User }) {
             {!result ? (
               <div className="empty">
                 <ShieldCheck size={38} />
-                选择场景或编辑处方后，点击开始预检
+                {demo ? '选择场景或编辑处方后，点击开始预检' : '指定患者并添加药品后，点击开始预检'}
               </div>
             ) : (
               <div className="mt-5 space-y-4">

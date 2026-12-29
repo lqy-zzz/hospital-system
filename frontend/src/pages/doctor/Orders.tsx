@@ -10,7 +10,7 @@ import {
   type AuditHit,
   type Item,
 } from '../../api'
-import { cases } from '../audit'
+import { cases, hasDemoCases } from '../audit'
 import type { Context } from './Assist'
 type Line = Item & { dosageUsage: string }
 function Hits({ hits }: { hits: AuditHit[] }) {
@@ -42,9 +42,15 @@ export function Orders({
     [busy, lock] = useState(false),
     [blocked, block] = useState<AuditHit[]>([])
   const dialog = useRef<HTMLDialogElement>(null)
+  const [demo, setDemo] = useState(false)
+  const [loaded, setLoaded] = useState(false)
   useEffect(() => {
+    if (preview) void hasDemoCases().then(setDemo)
     get<typeof drugs>('/pharmacy/drugs')
-      .then(setDrugs)
+      .then((list) => {
+        setDrugs(list)
+        setLoaded(true)
+      })
       .catch((e) => fail(e.message))
     if (!preview)
       get<Catalog>('/scheduling/exam-items')
@@ -119,8 +125,9 @@ export function Orders({
   return (
     <>
       <fieldset disabled={busy}>
-        <h3>{preview ? '预检演示场景' : '西药处方'}</h3>
-        {preview && (
+        <h3>{preview ? '处方预检' : '西药处方'}</h3>
+        {loaded && !drugs.length && <p className="hint">暂无药品，请联系药房维护药品目录。</p>}
+        {preview && demo && (
           <>
             <p className="hint">按当前患者的过敏史预检，仅替换药品，不会开单。</p>
             <div className="actions">

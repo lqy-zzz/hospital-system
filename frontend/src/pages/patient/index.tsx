@@ -283,6 +283,20 @@ export default function Page({ user, creating = false }: { user: User; creating?
   const canEdit = canDetail
   const visits = useMemo(() => (history ? groupHistory(history) : []), [history])
 
+  // 保存或取消后仍在 /patients/new。再次点击顶栏时路径不变，页面不会重新挂载。
+  useEffect(() => {
+    if (!creating || showCreate) return
+    function reopen() {
+      if (location.pathname !== '/patients/new') return
+      setCreateForm(blankForm())
+      setShowCreate(true)
+      setError('')
+      setNotice('')
+    }
+    window.addEventListener('popstate', reopen)
+    return () => window.removeEventListener('popstate', reopen)
+  }, [creating, showCreate])
+
   // 换账号、刷新或从登录页返回时清空上一账号的全部缓存数据，并重新核验绑定。
   useEffect(() => {
     let cancelled = false
@@ -557,7 +571,15 @@ export default function Page({ user, creating = false }: { user: User; creating?
                     <button className="pf-btn pf-btn-main" disabled={busy} type="submit">
                       保存档案
                     </button>
-                    <button className="pf-btn" type="button" onClick={() => setShowCreate(false)}>
+                    <button
+                      className="pf-btn"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setCreateForm(blankForm())
+                        setShowCreate(false)
+                      }}
+                    >
                       取消
                     </button>
                   </div>

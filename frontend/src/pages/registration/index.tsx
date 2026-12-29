@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   CalendarDays,
   CheckCircle2,
@@ -70,6 +70,15 @@ type StaffUser = {
 
 type UserPage = { total: number; records: StaffUser[] }
 
+async function loadDoctors() {
+  const doctors: StaffUser[] = []
+  for (let page = 1; ; page++) {
+    const { records, total } = await get<UserPage>(`/admin/users?page=${page}&size=100`)
+    doctors.push(...records.filter((user) => user.role === 'DOCTOR' && user.enabled))
+    if (!records.length || page * 100 >= total) return doctors
+  }
+}
+
 type PendingBill = { id: number; bizType: string; bizId: number; amount: number }
 
 function DepartmentInfo({ dept }: { dept: Dept }) {
@@ -126,7 +135,10 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
   const initialDate = localToday()
 
   const [departments, setDepartments] = useState<Dept[]>([])
-  const [schedules, setSchedules] = useState<Slot[]>([])
+  const [schedules, setSchedules] = useState<Slot[]>()
+  const [scheduleError, setScheduleError] = useState('')
+  const scheduleRequest = useRef(0)
+  const patientRequest = useRef(0)
   const [mine, setMine] = useState<Reg[]>([])
   // null 表示未知（未取到或取失败），此时不推断缴费状态
   const [unpaidRegs, setUnpaidRegs] = useState<Set<number> | null>(null)
@@ -161,15 +173,26 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
   const doctorName = (id: number) => doctorNames[id] ?? `医生 #${id}`
   const outpatientDepts = departments.filter((d) => d.enabled && d.deptType === 'OUTPATIENT')
   const services = departments.filter((d) => d.enabled && d.deptType !== 'OUTPATIENT')
-  const doctorOptions = staff.filter(
-    (s) =>
-      s.role === 'DOCTOR' && s.enabled && (!form.deptId || String(s.deptId ?? '') === form.deptId),
-  )
+  const doctorOptions = staff.filter((s) => String(s.deptId ?? '') === form.deptId)
 
   async function loadSchedules(nextDate = date, nextDept = deptId) {
+    const request = ++scheduleRequest.current
+    setSchedules(undefined)
+    setScheduleError('')
+    if (!nextDate) {
+      setScheduleError('请选择出诊日期。')
+      return
+    }
     const params = new URLSearchParams({ date: nextDate })
     if (nextDept != null) params.set('deptId', String(nextDept))
-    const list = await get<Slot[]>(`/schedules?${params.toString()}`)
+    let list: Slot[]
+    try {
+      list = await get<Slot[]>(`/schedules?${params.toString()}`)
+    } catch (e) {
+      if (request === scheduleRequest.current) setScheduleError(messageOf(e))
+      return
+    }
+    if (request !== scheduleRequest.current) return
     setSchedules(list)
     // 排班响应已带医生姓名，登记进姓名表，患者/收费员视角也不再显示「医生 #id」
     setDoctorNames((prev) => {
@@ -201,9 +224,25 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
     }
   }
 
+  function choosePatient(next?: Patient) {
+    if (next?.id === patient?.id) return
+    setPatient(next)
+    setConfirmCancelId(null)
+    setReceipt(undefined)
+    setNotice('')
+    setError('')
+  }
+
   async function searchPatients(word = keyword) {
+    const request = ++patientRequest.current
     const q = word.trim()
-    setPatients(await get<Patient[]>(`/patients${q ? `?keyword=${encodeURIComponent(q)}` : ''}`))
+    setPatients([])
+    try {
+      const list = await get<Patient[]>(`/patients${q ? `?keyword=${encodeURIComponent(q)}` : ''}`)
+      if (request === patientRequest.current) setPatients(list)
+    } catch (e) {
+      if (request === patientRequest.current) throw e
+    }
   }
 
   // 409 只刷新受影响的资源，由操作者决定下一步；任何写操作都不自动重放。
@@ -236,23 +275,19 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
 
   async function load() {
     setLoading(true)
+    scheduleRequest.current++
+    setSchedules(undefined)
+    setScheduleError('')
     setError('')
     try {
       const [list, users] = await Promise.all([
         get<Dept[]>('/departments'),
-        isAdmin ? get<UserPage>('/admin/users?page=1&size=100') : Promise.resolve(null),
+        isAdmin ? loadDoctors() : Promise.resolve(null),
       ])
       setDepartments(list)
       if (users) {
-        setStaff(users.records)
-        setDoctorNames(
-          Object.fromEntries(
-            users.records
-              .filter((u) => u.role === 'DOCTOR')
-              // 种子账号 real_name 已含「医生」后缀，直接使用，避免出现「张明远医生医生」
-              .map((u) => [u.id, u.realName]),
-          ),
-        )
+        setStaff(users)
+        setDoctorNames(Object.fromEntries(users.map((u) => [u.id, u.realName])))
         setForm((prev) => ({
           ...prev,
           deptId:
@@ -267,7 +302,7 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
           setError('当前患者账号未绑定档案，无法挂号。请先到「患者档案」核对后重试。')
         }
       } else {
-        await searchPatients('')
+        await searchPatients()
       }
       await Promise.all([loadSchedules(), loadMine()])
     } catch (e) {
@@ -287,21 +322,13 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
     setDate(next)
     setForm((prev) => ({ ...prev, workDate: next }))
     setError('')
-    try {
-      await loadSchedules(next, deptId)
-    } catch (e) {
-      await handleError(e, false, 'view')
-    }
+    await loadSchedules(next, deptId)
   }
 
   async function selectDept(next: number | null) {
     setDeptId(next)
     setError('')
-    try {
-      await loadSchedules(date, next)
-    } catch (e) {
-      await handleError(e, false, 'view')
-    }
+    await loadSchedules(date, next)
   }
 
   async function resetFilters() {
@@ -309,11 +336,7 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
     setDeptId(null)
     setForm((prev) => ({ ...prev, workDate: initialDate }))
     setError('')
-    try {
-      await loadSchedules(initialDate, null)
-    } catch (e) {
-      await handleError(e, false, 'view')
-    }
+    await loadSchedules(initialDate, null)
   }
 
   async function book(slot: Slot) {
@@ -420,7 +443,7 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
     }
   }
 
-  const records = isPatient ? mine : issued
+  const records = isPatient ? mine : issued.filter((reg) => reg.patientId === patient?.id)
   const selectedSlot = receipt?.slot
   const receiptDept = receipt ? deptById.get(receipt.reg.deptId) : undefined
 
@@ -465,6 +488,7 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                 key={d.id}
                 type="button"
                 aria-pressed={active}
+                disabled={busy || loading}
                 onClick={() => void selectDept(active ? null : d.id)}
               >
                 <DepartmentInfo dept={d} />
@@ -499,7 +523,9 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
               {isPatient ? '就诊人（本人档案）' : '代挂患者档案'}
             </h2>
             {isPatient ? (
-              patient ? (
+              loading ? (
+                <p className="hint mt-4">正在核对本人档案…</p>
+              ) : patient ? (
                 <div className="mt-4">
                   <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
                     <b>{patient.name}</b>
@@ -524,7 +550,13 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                     aria-label="检索患者档案"
                     placeholder="姓名 / 就诊卡号 / 手机号"
                     value={keyword}
-                    onChange={(e) => setKeyword(e.target.value)}
+                    disabled={busy || loading}
+                    onChange={(e) => {
+                      patientRequest.current++
+                      setKeyword(e.target.value)
+                      setPatients([])
+                      choosePatient()
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter')
                         void searchPatients().catch((err) => void handleError(err, false, 'view'))
@@ -532,7 +564,7 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                   />
                   <button
                     className="outline-btn shrink-0"
-                    disabled={busy}
+                    disabled={busy || loading}
                     onClick={() =>
                       void searchPatients().catch((err) => void handleError(err, false, 'view'))
                     }
@@ -559,7 +591,8 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                         key={p.id}
                         type="button"
                         aria-pressed={chosen}
-                        onClick={() => setPatient(p)}
+                        disabled={busy || loading}
+                        onClick={() => choosePatient(p)}
                         className={`text-left rounded-lg border px-3 py-2.5 ${
                           chosen
                             ? 'border-sky-400 bg-sky-50'
@@ -646,6 +679,7 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                   type="date"
                   className="control"
                   aria-label="出诊日期"
+                  disabled={busy || loading}
                   value={date}
                   onChange={(e) => void changeDate(e.target.value)}
                 />
@@ -655,6 +689,7 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                 <select
                   className="control"
                   aria-label="门诊科室筛选"
+                  disabled={busy || loading}
                   value={deptId ?? ''}
                   onChange={(e) => void selectDept(e.target.value ? Number(e.target.value) : null)}
                 >
@@ -667,21 +702,28 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                 </select>
               </label>
               {(deptId != null || date !== initialDate) && (
-                <button className="link text-sm" onClick={() => void resetFilters()}>
+                <button
+                  className="link text-sm"
+                  disabled={busy || loading}
+                  onClick={() => void resetFilters()}
+                >
                   重置筛选
                 </button>
               )}
             </div>
 
             <div className="mt-5 grid gap-3">
-              {loading && <p className="hint">正在加载排班与号源…</p>}
-              {!loading && schedules.length === 0 && (
+              {scheduleError && <p role="alert">{scheduleError}</p>}
+              {!schedules && !error && !scheduleError && (
+                <p className="hint">正在加载排班与号源…</p>
+              )}
+              {!loading && schedules?.length === 0 && (
                 <div className="empty">
                   <CalendarDays size={34} />
                   所选日期与科室暂无开放排班
                 </div>
               )}
-              {schedules.map((slot) => {
+              {schedules?.map((slot) => {
                 const total = Math.max(0, slot.totalQuota)
                 const remain = Math.max(0, slot.remainQuota)
                 const usedPct = total > 0 ? Math.round(((total - remain) / total) * 100) : 100
@@ -746,7 +788,7 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                     <div className="w-full sm:w-[132px] shrink-0">
                       <button
                         className="primary"
-                        disabled={busy || full || !patient}
+                        disabled={loading || busy || full || !patient}
                         aria-label={
                           full
                             ? `无余号：${dept?.name ?? ''} ${slotNames[slot.timeSlot]}`
@@ -783,7 +825,7 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                     className="control w-full mt-1"
                     aria-label="新增排班科室"
                     value={form.deptId}
-                    onChange={(e) => setForm({ ...form, deptId: e.target.value })}
+                    onChange={(e) => setForm({ ...form, deptId: e.target.value, doctorId: '' })}
                   >
                     <option value="">请选择科室</option>
                     {outpatientDepts.map((d) => (
@@ -801,7 +843,11 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                     value={form.doctorId}
                     onChange={(e) => setForm({ ...form, doctorId: e.target.value })}
                   >
-                    <option value="">请选择医生</option>
+                    <option value="">
+                      {!loading && form.deptId && !doctorOptions.length
+                        ? '暂无可选医生，请先审核该科室的医生账号'
+                        : '请选择医生'}
+                    </option>
                     {doctorOptions.map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.realName}（#{s.id}）
@@ -861,7 +907,10 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
               </div>
               <button
                 className="primary mt-4"
-                disabled={busy || !form.deptId || !form.doctorId || !form.workDate}
+                disabled={
+                  busy || loading || !form.deptId || !form.workDate ||
+                  !doctorOptions.some((doctor) => String(doctor.id) === form.doctorId)
+                }
                 onClick={() => void createSchedule()}
               >
                 <Plus size={17} />
@@ -892,7 +941,7 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
         </div>
         {!isPatient && (
           <p className="hint mt-2">
-            员工不调用「我的挂号」接口；此处仅展示当前会话已办理的代挂回执。
+            仅展示当前选定患者在本页办理的代挂回执，切换患者后可重新选回查看。
           </p>
         )}
         <div className="mt-4 grid gap-3 md:grid-cols-2">

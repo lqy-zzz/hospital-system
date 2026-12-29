@@ -13,7 +13,7 @@ const mime = {
   woff2: 'font/woff2',
 }
 const appPage =
-  /^\/(?:queue|registration|patients(?:\/\d+\/chart)?|scheduling|audit|billing|pharmacy|analytics)?$/
+  /^\/(?:queue|registration|patients(?:\/new|\/\d+\/chart)?|scheduling|audit|billing|pharmacy|analytics)?$/
 const modules =
   /^(?:departments|schedules|registrations|patients|doctor|pharmacy|billing|scheduling|analytics|audit|ai)(?:\/[a-zA-Z0-9_-]+)*$/
 const accountRoutes = new Set([

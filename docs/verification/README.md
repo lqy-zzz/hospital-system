@@ -1,6 +1,8 @@
 # SmartHIS 门诊骨架与核心引擎验收记录
 
-[v1.3 登录、注册、审核和找回密码](accounts/README.md) ·  [v1.2 验收与实测截图](o3/README.md)。下文为历史基线。
+[五角色全系统功能审查、回归步骤与 46 张截图](functional/README.md)
+
+[云端团队访问与截图](cloud/README.md) · [v1.3 登录、注册、审核和找回密码](accounts/README.md) · [v1.2 验收与实测截图](o3/README.md)。下文为历史基线。
 
 [PR #1](https://github.com/lqy-zzz/hospital-system/pull/1) 合并提交为 `21c2dc5`。合并前验证的 `86c61bd` 与合并提交的文件树一致。复测环境使用 Java 21、Node.js 24 和 H2 的 MySQL 兼容模式。独立 MySQL 实例和队友待完成的业务页面未纳入本轮验收。
 
