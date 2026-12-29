@@ -31,6 +31,30 @@ public class AuthController {
         return Result.ok(service.register(input));
     }
 
+    @PostMapping("/auth/signup")
+    public Result<?> signup(@Valid @RequestBody AuthService.Signup input) {
+        return Result.ok(service.signup(input));
+    }
+
+    @PostMapping("/auth/reset-password")
+    public Result<?> reset(@Valid @RequestBody AuthService.Reset input) {
+        service.reset(input);
+        return Result.ok(true);
+    }
+
+    @PostMapping("/admin/users/{id}/review")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Result<?> review(@PathVariable long id, @Valid @RequestBody AuthService.Review input) {
+        service.review(id, input);
+        return Result.ok(true);
+    }
+
+    @PostMapping("/admin/users/{id}/reset-code")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Result<?> resetCode(@PathVariable long id) {
+        return Result.ok(service.issueReset(id));
+    }
+
     @GetMapping("/auth/me")
     public Result<?> me() {
         return Result.ok(service.me());

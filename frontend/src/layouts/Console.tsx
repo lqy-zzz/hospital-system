@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { get, post, type User, type Patient } from '../api'
 import { chart } from './navigation'
 export function Finder({ cashier }: { cashier: boolean }) {
@@ -61,16 +61,152 @@ export const roles = {
   PHARMACIST: '药师',
   PATIENT: '患者',
 }
+type ManagedUser = User & { enabled: boolean; pendingReview: boolean; deptId: number | null }
+type Unit = { id: number; name: string; deptType: string; enabled: boolean }
+const unitTypes: Partial<Record<User['role'], string>> = {
+  DOCTOR: 'OUTPATIENT',
+  PHARMACIST: 'PHARMACY',
+  CASHIER: 'CASHIER',
+}
+
+function AccountAction({
+  user,
+  units,
+  close,
+  refresh,
+}: {
+  user: ManagedUser
+  units: Unit[]
+  close: () => void
+  refresh: () => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [unit, setUnit] = useState('')
+  const [code, show] = useState<{ code: string; expiresInMinutes: number } | null>(null)
+  const [error, fail] = useState('')
+  const [busy, lock] = useState(false)
+  const pending = user.pendingReview
+  useEffect(() => {
+    dialog.current?.showModal()
+  }, [])
+  async function act(approve?: boolean) {
+    if (approve === false && !window.confirm('确定驳回本次申请？申请资料将清除，员工可重新注册。'))
+      return
+    lock(true)
+    fail('')
+    try {
+      const path = '/admin/users/' + user.id
+      if (pending) {
+        await post(path + '/review', { approve, deptId: approve ? Number(unit) : null })
+        refresh()
+        close()
+      } else {
+        show(await post<{ code: string; expiresInMinutes: number }>(path + '/reset-code', {}))
+      }
+    } catch (e) {
+      fail((e as Error).message)
+    } finally {
+      lock(false)
+    }
+  }
+  return (
+    <dialog
+      ref={dialog}
+      className="overlay"
+      aria-labelledby="account-action"
+      onCancel={(e) => {
+        e.preventDefault()
+        if (!busy) close()
+      }}
+    >
+      <div>
+        <h2 id="account-action">{pending ? '审核员工申请' : '发放重置码'}</h2>
+        <p className="break-all">
+          {user.realName} · {roles[user.role]} · {user.username}
+        </p>
+        {pending ? (
+          <>
+            <p className="hint my-3">请当面核实员工身份、手机号及岗位后分配科室。</p>
+            <label>
+              所属科室
+              <select
+                className="entry ml-2 max-w-full"
+                value={unit}
+                onChange={(e) => setUnit(e.target.value)}
+                disabled={busy}
+              >
+                <option value="">请选择科室</option>
+                {units
+                  .filter((u) => u.enabled && u.deptType === unitTypes[user.role])
+                  .map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.name}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          </>
+        ) : code ? (
+          <>
+            <p className="my-3">
+              请将重置码单独交给本人。仅显示一次，{code.expiresInMinutes} 分钟内有效。
+            </p>
+            <output className="block select-all bg-gray-100 p-3 break-all font-mono text-lg">
+              {code.code}
+            </output>
+          </>
+        ) : (
+          <p className="my-3">
+            请先当面核验账号持有人身份。生成新码会作废上次发放的重置码，密码修改后原登录会话将失效。
+          </p>
+        )}
+        {error && <p role="alert">{error}</p>}
+        <div className="actions pt-4">
+          <button className="outline-btn" disabled={busy} onClick={close}>
+            {code ? '关闭' : '取消'}
+          </button>
+          {pending && (
+            <>
+              <button className="textlink" disabled={busy} onClick={() => act(false)}>
+                驳回申请
+              </button>
+              <button className="solid" disabled={!unit || busy} onClick={() => act(true)}>
+                审核通过
+              </button>
+            </>
+          )}
+          {!pending && !code && (
+            <button className="solid" disabled={busy} onClick={() => act()}>
+              已核验身份，生成重置码
+            </button>
+          )}
+        </div>
+      </div>
+    </dialog>
+  )
+}
 export function Administration() {
-  const [rows, setRows] = useState<User[]>([]),
+  const [rows, setRows] = useState<ManagedUser[]>([]),
+    [units, setUnits] = useState<Unit[]>([]),
+    [selected, select] = useState<ManagedUser | null>(null),
+    [revision, reload] = useState(0),
     [error, fail] = useState(''),
     [page, turn] = useState(1),
     [total, count] = useState(0)
   useEffect(() => {
     let live = true
-    get<{ records: User[]; total: number }>('/admin/users?page=' + page)
-      .then((data) => {
+    fail('')
+    Promise.all([
+      get<{ records: ManagedUser[]; total: number }>('/admin/users?page=' + page),
+      get<Unit[]>('/departments'),
+    ])
+      .then(([data, departments]) => {
         if (live) {
+          if (!data.records.length && page > 1) {
+            turn(page - 1)
+            return
+          }
+          setUnits(departments)
           setRows(data.records)
           count(data.total)
         }
@@ -81,29 +217,59 @@ export function Administration() {
     return () => {
       live = false
     }
-  }, [page])
+  }, [page, revision])
   return (
     <section className="panel">
       <h2>系统管理</h2>
+      <div className="actions">
+        <p className="hint">员工通过身份审核后方可登录。发放重置码前请核对账号和姓名。</p>
+        <button className="textlink" onClick={() => reload((n) => n + 1)}>
+          刷新列表
+        </button>
+      </div>
+      {selected && (
+        <AccountAction
+          user={selected}
+          units={units}
+          close={() => select(null)}
+          refresh={() => reload((n) => n + 1)}
+        />
+      )}
       {error && <p role="alert">{error}</p>}
-      <table className="clinical-table">
-        <thead>
-          <tr>
-            <th>账号</th>
-            <th>姓名</th>
-            <th>角色</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r.id}>
-              <td>{r.username}</td>
-              <td>{r.realName}</td>
-              <td>{roles[r.role]}</td>
+      <div className="overflow-x-auto">
+        <table className="clinical-table">
+          <thead>
+            <tr>
+              <th>账号</th>
+              <th>姓名</th>
+              <th>角色</th>
+              <th>所属科室</th>
+              <th>状态</th>
+              <th>操作</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id}>
+                <td>{r.username}</td>
+                <td>{r.realName}</td>
+                <td>{roles[r.role]}</td>
+                <td>{units.find((u) => u.id === r.deptId)?.name ?? '—'}</td>
+                <td>{r.pendingReview ? '待审核' : r.enabled ? '已启用' : '已停用'}</td>
+                <td>
+                  {r.role !== 'ADMIN' && (r.pendingReview || r.enabled) ? (
+                    <button className="textlink" onClick={() => select(r)}>
+                      {r.pendingReview ? '审核申请' : '发放重置码'}
+                    </button>
+                  ) : (
+                    '—'
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       <div className="actions">
         <button disabled={page <= 1} onClick={() => turn(page - 1)}>
           上一页

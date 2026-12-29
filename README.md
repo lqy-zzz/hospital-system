@@ -5,12 +5,13 @@
 
 ---
 
-## 临床工作台 v1.2
+## 临床工作台 v1.3
 
 医生从门诊服务队列进入患者全景，在同一页核对过敏史、录入体征、撰写病历、预检并提交处方、申请检查。分诊和病历助手默认使用本地规则，仅用于虚构病例实训。医生确认后才更新优先级或保存病历。
 
 - [启动与五角色演示](docs/QUICKSTART.md) · [新增接口](docs/API_CONTRACT.md#8-患者全景与临床工作区) · [验收结果与截图](docs/verification/o3/README.md)
-- 旧版开发库备份后执行一次 [v1.2 增量迁移](docs/migrations/v1.2.sql)。完整建表脚本会删除重建同名表，只用于空白演示库。
+- [账号注册、员工审核与找回密码](docs/verification/accounts/README.md) · [登录页实景](docs/verification/accounts/login.png)
+- 已有开发库请先备份。v1.1 依次运行 [v1.2](docs/migrations/v1.2.sql) 和 [v1.3](docs/migrations/v1.3.sql) 增量迁移。v1.2 仅需执行 v1.3。完整建表脚本会删除重建同名表，只用于空白演示库。
 - [门诊服务队列](docs/verification/o3/queue.png) · [患者全景](docs/verification/o3/chart.png) · [门诊楼导诊](docs/verification/o3/route.png) · [运营指挥台](docs/verification/o3/analytics.png)
 
 ## 1 最新技术栈

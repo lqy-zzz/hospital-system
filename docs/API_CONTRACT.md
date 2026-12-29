@@ -1,7 +1,7 @@
-# SmartHIS 统一接口契约 (版本 v1.2)
+# SmartHIS 统一接口契约 (版本 v1.3)
 
 > 基础前缀：`/api/v1`  
-> 认证方式：`Authorization: Bearer <jwt_token>`（登录、注册、Swagger 与健康检查接口除外）
+> 认证方式：`Authorization: Bearer <jwt_token>`（登录、注册、凭码重置密码、Swagger 与健康检查接口除外）
 > 所有接口统一返回：
 ```json
 {
@@ -20,6 +20,10 @@
 | :--- | :--- | :--- | :--- |
 | POST | `/api/v1/auth/login` | 登录并返回 JWT + 用户信息 | 公开 |
 | POST | `/api/v1/auth/register` | 患者自助注册 | 公开 |
+| POST | `/api/v1/auth/signup` | 手机号注册患者或提交员工申请 | 公开 |
+| POST | `/api/v1/auth/reset-password` | 使用一次性重置码更换密码 | 公开 |
+| POST | `/api/v1/admin/users/{id}/review` | 审核尚未启用的员工申请 | ADMIN |
+| POST | `/api/v1/admin/users/{id}/reset-code` | 核验身份后为非管理员签发单次重置码 | ADMIN |
 | GET  | `/api/v1/auth/me` | 获取当前登录用户信息 | 已登录 |
 | GET  | `/api/v1/admin/users` | 分页查看用户列表 | ADMIN |
 | POST | `/api/v1/admin/users` | 新增医护/收费/药房账号 | ADMIN |
@@ -28,6 +32,14 @@
 | GET  | `/api/v1/patients/{id}` | 查询档案详情 | ADMIN/DOCTOR/本人 |
 | PUT  | `/api/v1/patients/{id}` | 更新档案与过敏标签 | ADMIN/DOCTOR/本人 |
 | GET  | `/api/v1/patients/{id}/history` | 历次就诊、病历、处方与检查单归档 | ADMIN/DOCTOR/本人 |
+
+### 1.1 账号注册与找回
+
+- 新页面调用 `POST /auth/signup`，请求示例为 `{"phone":"13800000511","realName":"演示医生","role":"DOCTOR","password":"Training8"}`。手机号为 11 位演示登录名，首位 1，第二位 3–9。不发送短信。姓名必填，最长 50 个字符。注册和重置密码均要求 8 个字符以上，UTF-8 长度不超过 72 字节。账号冲突返回 409。
+- 注册返回账号信息，不返回令牌。PATIENT 自动创建独立档案，禁止按同号匹配既有病历。DOCTOR、CASHIER、PHARMACIST 的申请初始为 `enabled=false, pendingReview=true`，密码正确但未审核时登录返回 403。ADMIN 不接受自助注册。兼容接口 `/auth/register` 始终只创建患者。既有账号继续按原用户名登录。
+- 管理员向 `/admin/users/{id}/review` 提交 `{"approve":true,"deptId":1}`。系统只允许对应角色的开放门诊、收费、药房科室。提交 `{"approve":false}` 仅撤销待审申请，允许重新注册。状态冲突返回 409。
+- 管理员核验身份后调用 `/admin/users/{id}/reset-code`，仅面向已启用的非管理员。响应含 `code` 和 `expiresInMinutes`，有效期 15 分钟，重新签发立即覆盖旧码。数据库只保存摘要和失效时间。
+- 用户提交 `POST /auth/reset-password`，必填 `username`、`code` 和新密码 `password`。无效或过期统一返回 400。成功返回 true，原子消费重置码并递增凭据版本，旧令牌下次请求返回 401。
 
 ## 2 科室资源与并发挂号 (`熊爽` · `feat/xiongshuang-resource-reg`)
 | 方法 | 路径 | 说明 | 权限 |

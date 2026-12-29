@@ -258,7 +258,12 @@ export class ApiError extends Error {
 const api = axios.create({ baseURL: '/api/v1', timeout: 12000 })
 api.interceptors.request.use((config) => {
   const token = sessionStorage.getItem('his.token')
-  if (token && config.url !== '/auth/login' && config.url !== '/auth/register') {
+  if (
+    token &&
+    !['/auth/login', '/auth/register', '/auth/signup', '/auth/reset-password'].includes(
+      config.url ?? '',
+    )
+  ) {
     config.headers.Authorization = 'Bearer ' + token
   }
   return config

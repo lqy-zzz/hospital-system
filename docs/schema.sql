@@ -1,6 +1,6 @@
 -- ============================================================================
 -- 医院系统 SmartHIS 核心数据库结构 (MySQL 8.4 / 8.0, 兼容 H2 MySQL Mode)
--- 权威版本：v1.2 (2026-12-27) — 仅组长李青原可修改，其余成员只读引用
+-- 权威版本：v1.3 — 仅组长李青原可修改，其余成员只读引用
 -- 字符集：utf8mb4 / utf8mb4_0900_ai_ci
 -- ============================================================================
 
@@ -24,6 +24,10 @@ CREATE TABLE sys_user (
     enabled         TINYINT(1)   NOT NULL DEFAULT 1 COMMENT '是否启用',
     created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    pending_review TINYINT(1) NOT NULL DEFAULT 0 COMMENT '待审核的员工申请',
+    credential_version INT NOT NULL DEFAULT 0 COMMENT '密码重置时递增，吊销旧会话',
+    reset_code_hash CHAR(64) COMMENT '一次性重置码摘要',
+    reset_expires_at DATETIME COMMENT '重置码失效时间',
     INDEX idx_user_role (role),
     INDEX idx_user_dept (dept_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='系统用户与角色表';

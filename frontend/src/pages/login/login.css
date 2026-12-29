@@ -1,0 +1,302 @@
+.login {
+  --bar: 48px;
+  min-height: 100dvh;
+  padding: calc(var(--bar) + 28px) 24px 28px;
+  display: grid;
+  place-items: center;
+  background: #f4f4f4;
+}
+.login .topbar > div {
+  display: flex;
+  align-items: center;
+  height: 100%;
+}
+.login .wordmark span {
+  display: inline;
+}
+.login .clinic,
+.login .training {
+  gap: 8px;
+}
+.login .training {
+  margin-left: auto;
+  padding-right: 20px;
+  font-size: 13px;
+}
+.access-wrap {
+  width: min(1120px, 100%);
+  min-width: 0;
+}
+.access-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(380px, 44%, 492px);
+  background: white;
+  border: 1px solid var(--line);
+}
+.campus {
+  position: relative;
+  isolation: isolate;
+  background: var(--teal);
+  display: flex;
+  align-items: flex-end;
+  color: white;
+}
+.campus .hospital,
+.campus::after {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 42% center;
+  z-index: -1;
+}
+.campus::after {
+  content: '';
+  background: linear-gradient(
+    0deg,
+    rgba(0, 49, 52, 0.98),
+    rgba(0, 64, 66, 0.75) 18%,
+    transparent 49%
+  );
+}
+.campus > div {
+  padding: 0 32px 38px 42px;
+}
+.campus h1 {
+  font-size: 34px;
+  font-weight: 600;
+  letter-spacing: 1px;
+}
+.campus p {
+  font-size: 16px;
+  margin-top: 6px;
+}
+.access-form {
+  min-width: 0;
+  align-self: center;
+  padding: 42px 48px;
+}
+.access-form fieldset {
+  min-inline-size: 0;
+}
+.access-title,
+.password-line,
+.demo-roles p {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.access-title {
+  margin-bottom: 24px;
+}
+.access-title h2 {
+  font-size: 24px;
+  font-weight: 600;
+  position: relative;
+  padding-bottom: 10px;
+}
+.access-title h2:after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  background: var(--accent);
+  width: 24px;
+  height: 3px;
+}
+.access-form .access-link {
+  color: var(--main);
+  padding: 4px 0;
+  font-size: 14px;
+}
+.access-form .access-link:hover {
+  text-decoration: underline;
+}
+.access-form label,
+.password-line {
+  display: flex;
+  margin: 16px 0 6px;
+  font-weight: 500;
+}
+.password-line label {
+  margin: 0;
+}
+.access-field,
+.access-form select {
+  width: 100%;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  background: #f4f4f4;
+  border-bottom: 1px solid #8d8d8d;
+  border-radius: 0;
+}
+.access-field svg {
+  width: 18px;
+  color: var(--sub);
+  flex: none;
+}
+.access-field input {
+  min-width: 0;
+  flex: 1;
+  height: 100%;
+  outline: 0;
+}
+.access-field button {
+  height: 100%;
+  padding: 0 12px;
+  margin-right: -12px;
+}
+.access-field:focus-within,
+.access-form select:focus {
+  outline: 2px solid var(--main);
+  outline-offset: -2px;
+}
+.access-form button:focus-visible {
+  outline: 2px solid var(--main);
+  outline-offset: 2px;
+}
+.login .access-form .primary {
+  margin-top: 24px;
+  font-size: 16px;
+  gap: 10px;
+}
+.access-form :is([role='alert'], [role='status'], .reset-help) {
+  font-size: 13px;
+  margin: 14px 0 0;
+  padding: 10px 12px;
+  border-radius: 0;
+  border-left: 3px solid var(--danger);
+}
+.access-form [role='status'] {
+  color: #044317;
+  background: #defbe6;
+  border-color: var(--success);
+}
+.access-help,
+.access-note {
+  font-size: 13px;
+  color: var(--sub);
+  margin-top: 6px;
+}
+.access-form .reset-help {
+  background: var(--soft);
+  border-color: var(--main);
+}
+.access-note {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px 16px;
+  flex-wrap: wrap-reverse;
+  margin-top: 14px;
+  font-size: 12px;
+}
+.access-note a:hover {
+  color: var(--main);
+  text-decoration: underline;
+}
+.demo-roles {
+  border-top: 1px solid var(--line);
+  padding-top: 22px;
+  margin-top: 30px;
+}
+.demo-roles p {
+  font-weight: 600;
+}
+.demo-roles span {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--sub);
+}
+.demo-roles > div {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+  margin-top: 12px;
+}
+.demo-roles button {
+  font-size: 13px;
+  height: 66px;
+  flex-direction: column;
+  gap: 5px;
+  border: 1px solid var(--line);
+}
+.demo-roles button svg {
+  color: var(--teal);
+}
+.demo-roles button:not(:disabled):hover,
+.demo-roles button[aria-pressed='true'] {
+  color: var(--teal);
+  background: #e3f5f3;
+  border-color: var(--accent);
+}
+@media (max-width: 950px) {
+  .access-form {
+    padding: 32px 28px;
+  }
+  .campus > div {
+    padding: 0 16px 24px 24px;
+  }
+  .campus h1 {
+    font-size: 28px;
+  }
+  .campus p {
+    font-size: 14px;
+  }
+}
+@media (max-width: 760px) {
+  .access-wrap {
+    max-width: 460px;
+  }
+  .access-panel {
+    display: block;
+  }
+  .campus {
+    height: clamp(100px, 18dvh, 158px);
+  }
+  .campus::after,
+  .campus > div,
+  .login .topbar .clinic {
+    display: none;
+  }
+  .login {
+    padding: calc(var(--bar) + 20px) 14px 20px;
+  }
+  .login .topbar .wordmark {
+    padding: 0 12px;
+    gap: 6px;
+  }
+  .login .training {
+    padding-right: 12px;
+    font-size: 12px;
+    gap: 4px;
+  }
+  .access-form {
+    padding: 26px 20px;
+  }
+  .access-note {
+    justify-content: center;
+    text-align: center;
+  }
+  .access-field input {
+    font-size: 16px;
+  }
+  .demo-roles > div {
+    gap: 4px;
+  }
+}
+@media (max-width: 360px) {
+  .access-form {
+    padding: 24px 12px;
+  }
+  .demo-roles button {
+    font-size: 12px;
+  }
+  .login .training svg {
+    display: none;
+  }
+}
