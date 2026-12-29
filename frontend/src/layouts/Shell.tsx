@@ -18,7 +18,6 @@ import {
   UserPlus,
   Settings,
   ChevronDown,
-  Hospital,
   UserRound,
   Cross,
 } from 'lucide-react'
@@ -239,10 +238,6 @@ export default function Shell({ user, logout }: { user: User; logout: () => void
             nav
           )}
         </nav>
-        <div className="rail-foot">
-          <Hospital size={16} />
-          本地实训演示
-        </div>
       </div>
       <main className="o3-main">
         <PageBoundary key={path}>
