@@ -1,0 +1,183 @@
+"""仅用于本机 15793 独立空 team 测试库，会写入虚构账号、药品和就诊记录。"""
+import os
+import sys
+from pathlib import Path
+from playwright.sync_api import expect, sync_playwright
+from production_smoke import button, menu
+
+if sys.argv[1:] != ["--fresh-team"] or not os.environ.get("AUDIT_TEST_PASSWORD"):
+    raise SystemExit("请准备独立空库并设置 AUDIT_TEST_PASSWORD，再加 --fresh-team")
+host = "http://127.0.0.1:15793/"
+out = Path(".tools.local/five-team/screens")
+out.mkdir(parents=True, exist_ok=True)
+password = "Practice8"
+members = [
+    ("PATIENT", "患者", "13900000200", None),
+    ("DOCTOR", "医生", "13900000201", "1"),
+    ("CASHIER", "收费员", "13900000202", "8"),
+    ("PHARMACIST", "药师", "13900000203", "7"),
+]
+
+
+def click(page, name):
+    button(page, name).first.click()
+
+
+def login(page, name, pw):
+    page.locator("#username").fill(name)
+    page.locator("#password").fill(pw)
+    click(page, "登录系统")
+    page.locator(".o3").wait_for()
+
+
+def pay(page):
+    menu(page, "收费结算")
+    with page.expect_response(lambda r: r.url.endswith("/pay") and r.ok):
+        click(page, "缴费")
+    expect(page.locator("main")).to_contain_text("已缴费")
+
+
+with sync_playwright() as w:
+    browser = w.chromium.launch(channel="msedge", headless=True)
+    errors = []
+
+    def open_page():
+        page = browser.new_page(viewport={"width": 1440, "height": 920})
+        page.set_default_timeout(7500)
+        page.on("dialog", lambda d: d.accept())
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("response", lambda r: errors.append((r.url, r.status)) if r.status >= 400 else None)
+        page.goto(host, wait_until="networkidle")
+        expect(button(page, "管理员")).to_have_count(0)
+        return page
+
+    admin = open_page()
+    login(admin, "admin", os.environ["AUDIT_TEST_PASSWORD"])
+    expect(admin.locator(".ana-chart-congestion svg")).to_be_visible()
+    expect(button(admin, "重置早高峰")).to_have_count(0)
+    menu(admin, "系统管理")
+    expect(admin.locator("main")).to_contain_text("共 1 个账号")
+    menu(admin, "处方审方")
+    expect(admin.locator("main")).to_contain_text("暂无患者")
+    expect(admin.locator("main")).to_contain_text("暂无药品")
+    expect(button(admin, "过敏阻断")).to_have_count(0)
+    expect(button(admin, "开始预检")).to_be_disabled()
+    admin.screenshot(path=out / "empty.png")
+    print("空库无演示场景、预检禁止提交通过")
+    pages = []
+    for role, label, phone, unit in members:
+        p = open_page()
+        pages.append(p)
+        click(p, "注册账号")
+        p.locator("#role").select_option(role)
+        p.locator("#realName").fill("联测" + label)
+        p.locator("#username").fill(phone)
+        p.locator("#password").fill(password)
+        p.locator("#confirm").fill(password)
+        if unit:
+            click(p, "提交员工申请")
+            expect(p.get_by_role("status")).to_contain_text("申请已提交")
+            menu(admin, "系统管理")
+            click(admin, "刷新列表")
+            row = admin.get_by_role("row").filter(has_text=phone)
+            click(row, "审核申请")
+            admin.locator("dialog[open] select").select_option(unit)
+            click(admin, "审核通过")
+            expect(row).to_contain_text("已启用")
+        else:
+            click(p, "获取验证码")
+            p.locator("#code").fill(p.locator(".sms-message strong").inner_text())
+            click(p, "完成注册")
+            expect(p.get_by_role("status")).to_contain_text("注册成功")
+        login(p, phone, password)
+        expect(p.get_by_title("当前用户")).to_contain_text("联测" + label)
+        print(label, "新账号登录通过")
+
+    patient, doctor, cashier, pharmacist = pages
+    menu(admin, "挂号与排班")
+    admin.get_by_label("新增排班医生").select_option(index=1)
+    admin.get_by_label("总号源").fill("2")
+    click(admin, "创建排班与号源池")
+    expect(admin.locator("main")).to_contain_text("排班已创建")
+    click(patient, "刷新号源")
+    expect(patient.locator("article").first).to_contain_text("联测医生")
+    click(patient, "立即挂号")
+    expect(patient.locator("main")).to_contain_text("取号成功")
+    patient.screenshot(path=out / "booked.png", full_page=True)
+    pay(patient)
+    print("管理员排班、患者挂号和自助缴费通过")
+    menu(pharmacist, "西药房发药")
+    pharmacist.get_by_text("新增药品", exact=True).click()
+    form = pharmacist.locator("details form")
+    drug = {"drugCode": "UI001", "name": "联测样品", "category": "教学", "spec": "模拟包装",
+            "unit": "盒", "stockQty": "10", "safetyStock": "2", "maxSingleDose": "3", "price": "5"}
+    for name, value in drug.items():
+        form.locator(f'[name="{name}"]').fill(value)
+    click(pharmacist, "保存药品")
+    expect(pharmacist.locator("main")).to_contain_text("药品已新增")
+    pharmacist.get_by_label("联测样品补货数量").fill("2")
+    click(pharmacist, "补货")
+    row = pharmacist.get_by_role("row").filter(has_text="联测样品")
+    expect(row).to_contain_text("12 盒")
+    print("药师建药与补货通过")
+
+    menu(admin, "处方审方")
+    admin.get_by_label("选择患者").select_option(index=1)
+    click(admin, "添加药品")
+    click(admin, "开始预检")
+    expect(admin.locator(".outcome.PASS")).to_be_visible()
+    expect(button(admin, "过敏阻断")).to_have_count(0)
+    admin.screenshot(path=out / "manual.png")
+    doctor.get_by_title("当前用户").click()
+    click(doctor, "上班打卡")
+    expect(doctor.get_by_title("当前用户")).to_contain_text("在岗")
+    expect(doctor.locator("dialog[open]")).to_have_count(0)
+    click(doctor, "刷新队列")
+    click(doctor, "叫号")
+    expect(button(doctor, "完成接诊")).to_be_visible()
+    rail = doctor.locator(".toolrail")
+    rail.get_by_title("前置审方预检").click()
+    expect(button(doctor, "添加药品")).to_be_enabled()
+    expect(button(doctor, "过敏阻断")).to_have_count(0)
+    rail.get_by_title("问诊病历").click()
+    for field in doctor.locator(".drawer:visible textarea").all():
+        field.fill("虚构课程练习")
+    click(doctor, "保存病历")
+    expect(doctor.locator(".drawer:visible")).to_contain_text("病历已保存")
+    rail.get_by_title("医嘱篮").click()
+    click(doctor, "添加药品")
+    doctor.get_by_placeholder("请填写用法用量").fill("仅供课程测试")
+    click(doctor, "提交处方")
+    expect(doctor.locator(".drawer:visible")).to_contain_text("处方已开具")
+    click(doctor, "完成接诊")
+    expect(doctor.locator("main")).to_contain_text("候诊总表")
+    print("医生上班、接诊、病历、处方和完诊通过")
+    pay(cashier)
+    click(pharmacist, "刷新药房")
+    click(pharmacist, "确认发药")
+    expect(row).to_contain_text("11 盒")
+    pharmacist.screenshot(path=out / "dispensed.png")
+    menu(patient, "我的档案")
+    click(patient, "查看本人全景")
+    menu(patient, "电子病历")
+    expect(patient.locator("main")).to_contain_text("虚构课程练习")
+    patient.screenshot(path=out / "archive.png")
+    print("收费员收款、药师发药扣库存、患者查询归档病历通过")
+    applicant = open_page()
+    click(applicant, "注册账号")
+    applicant.locator("#role").select_option("CASHIER")
+    applicant.locator("#realName").fill("待驳回申请")
+    applicant.locator("#username").fill("13900000204")
+    for field in ("#password", "#confirm"):
+        applicant.locator(field).fill(password)
+    click(applicant, "提交员工申请")
+    expect(applicant.get_by_role("status")).to_contain_text("申请已提交")
+    menu(admin, "系统管理")
+    pending = admin.get_by_role("row").filter(has_text="13900000204")
+    click(pending, "审核申请")
+    click(admin, "驳回申请")
+    expect(pending).to_have_count(0)
+    expect(admin.locator("main")).to_contain_text("共 5 个账号")
+    assert not errors, errors
+    print("驳回单独的测试申请，原有五个账号保留")
+    browser.close()

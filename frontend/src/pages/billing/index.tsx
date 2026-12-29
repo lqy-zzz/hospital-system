@@ -75,12 +75,28 @@ export default function Billing({ user }: { user: User }) {
           刷新账单
         </button>
       </div>
+      <div className="metrics compact">
+        <div>
+          待缴账单<strong>{bills.length}</strong>笔
+        </div>
+        <div>
+          待缴金额
+          <strong>
+            {money(bills.reduce((sum, b) => sum + Math.round(b.amount * 100), 0) / 100)}
+          </strong>
+        </div>
+        {summary && (
+          <div>
+            今日实收<strong>{money(summary.todayTotal)}</strong>
+          </div>
+        )}
+      </div>
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
       <section className="panel space-y-3">
         <h2>{staff ? '待缴账单' : '我的待缴账单'}</h2>
         <label className="field block">
-          按挂号 ID 筛选{' '}
+          按挂号编号 筛选{' '}
           <input
             type="number"
             min="1"
@@ -119,15 +135,32 @@ export default function Billing({ user }: { user: User }) {
             今日实收 <strong>{money(summary.todayTotal)}</strong>
           </p>
           {summary.records.length === 0 && <p>暂无收款记录</p>}
-          {summary.records.map((bill) => (
-            <div className="flex flex-wrap gap-3 border-t py-2" key={bill.id}>
-              <b>{labels[bill.bizType]}</b>
-              <span>{bill.billNo}</span>
-              <span>{money(bill.amount)}</span>
-              <span>{bill.status === 'REFUNDED' ? '已退款' : '已收款'}</span>
-              <time>{bill.paidAt?.replace('T', ' ')}</time>
-            </div>
-          ))}
+          <div className="scroll-table">
+            <table className="clinical-table">
+              <thead>
+                <tr>
+                  {['费用类别', '单据编号', '金额', '收款状态', '收款时间'].map((v) => (
+                    <th key={v}>{v}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {summary.records.map((bill) => (
+                  <tr key={bill.id}>
+                    <td>{labels[bill.bizType]}</td>
+                    <td>{bill.billNo}</td>
+                    <td>{money(bill.amount)}</td>
+                    <td>
+                      <span className={bill.status === 'REFUNDED' ? 'badge amber' : 'badge NORMAL'}>
+                        {bill.status === 'REFUNDED' ? '已退款' : '已收款'}
+                      </span>
+                    </td>
+                    <td>{bill.paidAt?.replace('T', ' ')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </section>
       )}
     </>

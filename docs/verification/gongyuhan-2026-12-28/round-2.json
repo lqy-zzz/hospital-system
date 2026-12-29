@@ -1,0 +1,33 @@
+{
+  "registration": 2,
+  "bill": 4,
+  "prescription": 4,
+  "exam": 2,
+  "billIds": {
+    "EXAM": 6,
+    "RX": 5,
+    "REG": 4
+  },
+  "drug3Before": 79,
+  "drug3After": 78,
+  "blockedRxGeneratedBill": false,
+  "priorRevenue": 520.8,
+  "todayTotal": 1041.6,
+  "delta": 520.8,
+  "rollbackPrescription": 5,
+  "rollbackKeptStatus": "PAID",
+  "stockAndVersionsUnchanged": true,
+  "ct10": [
+    "ECG",
+    "BLOOD_FAST",
+    "CT_CHEST",
+    "US_ABD"
+  ],
+  "ct25": [
+    "ECG",
+    "BLOOD_FAST",
+    "US_ABD",
+    "CT_CHEST"
+  ],
+  "originalSavedRouteUnchanged": true
+}

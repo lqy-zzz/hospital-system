@@ -71,3 +71,9 @@ INSERT INTO doctor_schedule (id, doctor_id, dept_id, work_date, time_slot, total
 (2, 2, 1, CURDATE(), 'PM', 30, 30, 15.00, 'OPEN'),
 (3, 3, 2, CURDATE(), 'AM', 20, 1,  25.00, 'OPEN'), -- 仅剩 1 个号！适合并发抢号防超卖压测
 (4, 3, 2, CURDATE(), 'PM', 20, 20, 25.00, 'OPEN');
+
+-- 9. 虚构门诊体征
+INSERT INTO patient_vital (patient_id,temperature,systolic_bp,diastolic_bp,heart_rate,spo2,respiratory_rate,abnormal_flag,recorded_by) VALUES
+(1,37.6,118,76,88,98,18,1,2),
+(2,36.5,112,72,76,99,16,0,2),
+(3,36.8,152,96,84,97,18,1,3);

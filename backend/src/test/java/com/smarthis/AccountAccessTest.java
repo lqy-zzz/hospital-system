@@ -1,0 +1,347 @@
+package com.smarthis;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+import jakarta.servlet.Filter;
+
+import org.junit.jupiter.api.*;
+import org.springframework.beans.factory.annotation.*;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.web.servlet.*;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+
+import tools.jackson.databind.*;
+
+import java.nio.charset.StandardCharsets;
+
+@org.springframework.test.context.TestPropertySource(properties = "smarthis.demo-sms=true")
+@DirtiesContext
+class AccountAccessTest extends IntegrationTest {
+    @Autowired WebApplicationContext context;
+    @Autowired ObjectMapper json;
+    @Autowired org.springframework.jdbc.core.simple.JdbcClient db;
+
+    @Autowired
+    @Qualifier("springSecurityFilterChain")
+    Filter security;
+
+    MockMvc mvc;
+
+    @BeforeEach
+    void init() {
+        mvc = MockMvcBuilders.webAppContextSetup(context).addFilters(security).build();
+    }
+
+    private JsonNode request(String token, String path, String body, int code) throws Exception {
+        var url = "/api/v1" + path;
+        var builder =
+                body == null ? get(url) : post(url).contentType("application/json").content(body);
+        return exchange(token, builder, code);
+    }
+
+    private JsonNode exchange(String token, MockHttpServletRequestBuilder builder, int code)
+            throws Exception {
+        if (token != null) builder.header("Authorization", "Bearer " + token);
+        var result =
+                mvc.perform(builder)
+                        .andExpect(status().is(code))
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString(StandardCharsets.UTF_8);
+        var response = json.readTree(result);
+        assertThat(response.path("code").asInt()).isEqualTo(code);
+        assertThat(result).doesNotContain("passwordHash", "credentialVersion", "resetCodeHash");
+        return response.path("data");
+    }
+
+    private JsonNode loginSession(String name) throws Exception {
+        return request(
+                null,
+                "/auth/login",
+                "{\"username\":\"" + name + "\",\"password\":\"123456\"}",
+                200);
+    }
+
+    private String login(String name) throws Exception {
+        return loginSession(name).path("token").asString();
+    }
+
+    private String signup(String phone, String role) {
+        return """
+        {"phone":"%s","realName":"新用户","role":"%s","password":"Example123"}
+        """
+                .formatted(phone, role);
+    }
+
+    private String credentials(String phone, String password) {
+        return """
+        {"username":"%s","password":"%s"}
+        """
+                .formatted(phone, password);
+    }
+
+    @Test
+    void newPatientGetsSeparateProfileEvenWhenContactMatches() throws Exception {
+        String phone = "13900000007";
+        var data = verifiedSignup(phone);
+        var user = request(null, "/auth/signup", data, 200);
+        assertThat(user.path("enabled").asBoolean()).isTrue();
+        request(null, "/auth/signup", signup(phone, "DOCTOR"), 409);
+        var login = request(null, "/auth/login", credentials(phone, "Example123"), 200);
+        assertThat(login.path("patientId").asLong()).isGreaterThan(3);
+        request(login.path("token").asString(), "/patients/2", null, 403);
+    }
+
+    @Test
+    void invalidSignupsAreRejected() throws Exception {
+        request(null, "/auth/signup", signup("13800000011", "ADMIN"), 400);
+        request(null, "/auth/signup", signup("invalid", "PATIENT"), 400);
+        request(
+                null,
+                "/auth/signup",
+                signup("13800000011", "PATIENT").replace("Example123", "123456"),
+                400);
+        request(null, "/auth/signup", signup("13800000002", "PATIENT"), 409);
+    }
+
+    @Test
+    void staffRequireReviewAndMatchingDepartment() throws Exception {
+        String admin = login("admin");
+        String patient = login("patient1");
+        for (var entry : java.util.Map.of("DOCTOR", 1, "PHARMACIST", 7, "CASHIER", 8).entrySet()) {
+            String phone = "1380000010" + entry.getValue();
+            var user = request(null, "/auth/signup", signup(phone, entry.getKey()), 200);
+            String path = "/admin/users/" + user.path("id").asLong();
+            assertThat(user.path("enabled").asBoolean()).isFalse();
+            assertThat(user.path("pendingReview").asBoolean()).isTrue();
+            String body = credentials(phone, "Example123");
+            request(null, "/auth/login", body, 403);
+            request(null, "/auth/login", credentials(phone, "wrongpass"), 401);
+            request(admin, path + "/reset-code", "{}", 409);
+            String approval = "{\"approve\":true,\"deptId\":" + entry.getValue() + "}";
+            request(patient, path + "/review", approval, 403);
+            request(admin, path + "/review", "{\"approve\":true,\"deptId\":4}", 400);
+            request(admin, path + "/review", approval, 200);
+            request(admin, path + "/review", "{\"approve\":false}", 409);
+            var logged = request(null, "/auth/login", body, 200);
+            assertThat(logged.path("user").path("role").asString()).isEqualTo(entry.getKey());
+            assertThat(logged.path("user").path("deptId").asInt()).isEqualTo(entry.getValue());
+            assertThat(logged.path("patientId").isNull()).isTrue();
+        }
+    }
+
+    @Test
+    void rejectOnlyPendingApplications() throws Exception {
+        String data = signup("13800000201", "CASHIER");
+        String admin = login("admin");
+        var user = request(null, "/auth/signup", data, 200);
+        request(admin, "/admin/users/2/review", "{\"approve\":false}", 409);
+        request(
+                admin,
+                "/admin/users/" + user.path("id").asLong() + "/review",
+                "{\"approve\":false}",
+                200);
+        request(null, "/auth/signup", data, 200);
+    }
+
+    private String reset(String username, String code) {
+        return """
+        {"username":"%s","code":"%s","password":"NewExample123"}
+        """
+                .formatted(username, code);
+    }
+
+    @Test
+    void oneTimeResetInvalidatesPriorCodesAndSession() throws Exception {
+        String phone = "13800000301";
+        String path =
+                "/admin/users/"
+                        + request(null, "/auth/signup", verifiedSignup(phone), 200)
+                                .path("id")
+                                .asLong()
+                        + "/reset-code";
+        String old = credentials(phone, "Example123");
+        String token = request(null, "/auth/login", old, 200).path("token").asString();
+        String admin = login("admin");
+        request(null, path, "{}", 401);
+        request(token, path, "{}", 403);
+        request(admin, "/admin/users/1/reset-code", "{}", 409);
+        String previous = request(admin, path, "{}", 200).path("code").asString();
+        String code = request(admin, path, "{}", 200).path("code").asString();
+        request(null, "/auth/reset-password", reset(phone, previous), 400);
+        request(null, "/auth/reset-password", reset("patient1", code), 400);
+        request(null, "/auth/reset-password", reset(phone, code), 200);
+        request(null, "/auth/reset-password", reset(phone, code), 400);
+        request(token, "/auth/me", null, 401);
+        request(null, "/auth/login", old, 401);
+        var fresh = request(null, "/auth/login", credentials(phone, "NewExample123"), 200);
+        request(fresh.path("token").asString(), "/auth/me", null, 200);
+    }
+
+    @Test
+    void expiredResetIsRejected() throws Exception {
+        String phone = "13800000302";
+        long id = request(null, "/auth/signup", verifiedSignup(phone), 200).path("id").asLong();
+        String path = "/admin/users/" + id + "/reset-code";
+        String code = request(login("admin"), path, "{}", 200).path("code").asString();
+        db.sql("update sys_user set reset_expires_at='2000-01-01 00:00:00' where id=?")
+                .param(id)
+                .update();
+        request(null, "/auth/reset-password", reset(phone, code), 400);
+    }
+
+    private static final String SMS = "/auth/patient-sms";
+
+    private static final String SIGNUP_SMS = SMS + "/signup";
+
+    private String withCode(String phone, String code) {
+        return signup(phone, "PATIENT").replace("{", "{\"code\":\"" + code + "\",");
+    }
+
+    private String verifiedSignup(String phone) throws Exception {
+        return withCode(
+                phone,
+                request(null, SIGNUP_SMS, phoneBody(phone), 200).path("demoCode").asString());
+    }
+
+    @Test
+    void registrationRequiresTheCodeForThisPhoneOnBothEndpoints() throws Exception {
+        String phone = "13800000811";
+        String legacy = signup(phone, "PATIENT").replace("{", "{\"username\":\"legacy\",");
+        request(null, "/auth/register", legacy, 400);
+        request(null, "/auth/signup", signup(phone, "PATIENT"), 400);
+        request(null, SIGNUP_SMS, phoneBody("13800000006"), 409);
+        request(null, SIGNUP_SMS, phoneBody("invalid"), 400);
+        String data = verifiedSignup(phone);
+        request(null, SIGNUP_SMS, phoneBody(phone), 429);
+        request(null, "/auth/signup", data.replace(phone, "13800000812"), 400);
+        request(null, "/auth/signup", withCode(phone, "000000"), 400);
+        request(null, "/auth/login", credentials(phone, "Example123"), 401);
+        request(null, "/auth/signup", data, 200);
+        request(null, "/auth/signup", data, 409);
+        request(null, SIGNUP_SMS, phoneBody(phone), 409);
+        request(
+                null,
+                SMS + "/reset",
+                smsReset(phone, json.readTree(data).path("code").asString()),
+                400);
+    }
+
+    @Test
+    void registrationFailsAfterFiveErrorsAndForNonLocalClients() throws Exception {
+        String phone = "13800000813";
+        String data = verifiedSignup(phone);
+        for (String path : java.util.List.of(SIGNUP_SMS, "/auth/signup")) {
+            exchange(
+                    null,
+                    post("/api/v1" + path)
+                            .contentType("application/json")
+                            .content(path.equals(SIGNUP_SMS) ? phoneBody(phone) : data)
+                            .with(
+                                    req -> {
+                                        req.setRemoteAddr("192.0.2.1");
+                                        return req;
+                                    }),
+                    403);
+        }
+        for (int i = 0; i < 5; i++) request(null, "/auth/signup", withCode(phone, "000000"), 400);
+        request(null, "/auth/signup", data, 400);
+        request(null, SIGNUP_SMS, phoneBody(phone), 429);
+    }
+
+    private String phoneBody(String phone) {
+        return "{\"phone\":\"" + phone + "\"}";
+    }
+
+    private String smsReset(String phone, String code) {
+        return reset(phone, code).replace("username", "phone");
+    }
+
+    @Test
+    void patientSmsRevokesSessionsAndAdminCode() throws Exception {
+        String phone = "13800000601";
+        long id = request(null, "/auth/signup", verifiedSignup(phone), 200).path("id").asLong();
+        String old = credentials(phone, "Example123");
+        String token = request(null, "/auth/login", old, 200).path("token").asString();
+        String previous =
+                request(login("admin"), "/admin/users/" + id + "/reset-code", "{}", 200)
+                        .path("code")
+                        .asString();
+        var msg = request(null, SMS, phoneBody(phone), 200);
+        String code = msg.path("demoCode").asString();
+        assertThat(code).matches("[0-9]{6}");
+        assertThat(msg.path("expiresInSeconds").asInt()).isEqualTo(300);
+        assertThat(msg.path("resendAfterSeconds").asInt()).isEqualTo(60);
+        request(null, SMS, phoneBody(phone), 429);
+        request(null, "/auth/reset-password", reset(phone, code), 400);
+        request(null, SMS + "/reset", smsReset("13800000006", code), 400);
+        var result = request(null, SMS + "/reset", smsReset(phone, code), 200);
+        assertThat(result.path("username").asString()).isEqualTo(phone);
+        request(null, SMS + "/reset", smsReset(phone, code), 400);
+        request(null, "/auth/reset-password", reset(phone, previous), 400);
+        request(token, "/auth/me", null, 401);
+        request(null, "/auth/login", old, 401);
+        request(null, "/auth/login", credentials(phone, "NewExample123"), 200);
+    }
+
+    @Test
+    void patientSmsUnavailableForRemoteRequestsAndOtherRoles() throws Exception {
+        assertThat(request(null, "/auth/reset-options", null, 200).path("patientSms").asBoolean())
+                .isTrue();
+        exchange(
+                null,
+                post("/api/v1" + SMS)
+                        .contentType("application/json")
+                        .content(phoneBody("13800000006"))
+                        .with(
+                                req -> {
+                                    req.setRemoteAddr("192.0.2.1");
+                                    return req;
+                                }),
+                403);
+        for (String phone :
+                java.util.List.of(
+                        "13800000001",
+                        "13800000002",
+                        "13800000004",
+                        "13800000005",
+                        "13800000999",
+                        "invalid")) {
+            request(null, SMS, phoneBody(phone), 400);
+            request(null, SMS + "/reset", smsReset(phone, "123456"), 400);
+        }
+    }
+
+    @Test
+    void repeatedErrorsInvalidatePatientCode() throws Exception {
+        String phone = "13800000602";
+        request(null, "/auth/signup", verifiedSignup(phone), 200);
+        String code = request(null, SMS, phoneBody(phone), 200).path("demoCode").asString();
+        for (int i = 0; i < 5; i++) request(null, SMS + "/reset", smsReset(phone, "000000"), 400);
+        request(null, SMS + "/reset", smsReset(phone, code), 400);
+        request(null, SMS, phoneBody(phone), 429);
+    }
+
+    @Test
+    void smsRechecksEligibilityAndRejectsSharedPhone() throws Exception {
+        String phone = "13800000603";
+        long id = request(null, "/auth/signup", verifiedSignup(phone), 200).path("id").asLong();
+        String code = request(null, SMS, phoneBody(phone), 200).path("demoCode").asString();
+        db.sql("update sys_user set enabled=0 where id=?").param(id).update();
+        request(null, SMS + "/reset", smsReset(phone, code), 400);
+        request(null, SMS, phoneBody(phone), 400);
+        db.sql("update sys_user set enabled=1 where id=?").param(id).update();
+        // 模拟旧数据中已存在的同号账号，新注册不允许再创建这种记录。
+        db.sql("update sys_user set phone=? where username='patient1'").param(phone).update();
+        try {
+            request(null, SMS, phoneBody(phone), 400);
+            request(null, SMS + "/reset", smsReset(phone, code), 400);
+        } finally {
+            db.sql("update sys_user set phone='13800000006' where username='patient1'").update();
+        }
+    }
+}

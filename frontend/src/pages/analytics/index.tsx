@@ -216,16 +216,16 @@ export default function AnalyticsPage({ user }: { user: User }) {
         <div>
           <span className="ana-eyebrow">
             <Activity size={14} />
-            SMART HIS · CLINICAL OPERATIONS
+            门诊运营 · 实时监测
           </span>
           <div className="ana-title-row">
             <h1>运营决策指挥台</h1>
             <span className="ana-live">
               <i />
-              LIVE
+              实时
             </span>
           </div>
-          <p>聚合门诊实时负荷、审方守护、智能调度与营收趋势，让早高峰运行状态一眼可见。</p>
+          <p>查看各科室候诊负荷、审方拦截和检查节省时间。</p>
         </div>
         <div className="ana-hero-actions">
           <span className="ana-updated">
@@ -241,7 +241,7 @@ export default function AnalyticsPage({ user }: { user: User }) {
             <RefreshCw size={16} className={refreshing ? 'ana-spin' : ''} />
             {refreshing ? '同步中' : '刷新'}
           </button>
-          {admin && (
+          {admin && overview?.demoData && (
             <button
               className="ana-button ana-button-reset"
               onClick={() => setConfirming(true)}
@@ -305,7 +305,9 @@ export default function AnalyticsPage({ user }: { user: User }) {
                 <p>当前排队来自数据库实时快照，预测仅使用近 20 分钟真实队列采样</p>
               </div>
             </div>
-            <span className={'ana-status ' + (highCount > 0 ? 'ana-status-red' : 'ana-status-green')}>
+            <span
+              className={'ana-status ' + (highCount > 0 ? 'ana-status-red' : 'ana-status-green')}
+            >
               <i />
               {highCount > 0 ? `${highCount} 个高负荷科室` : '全院负荷平稳'}
             </span>
@@ -348,8 +350,8 @@ export default function AnalyticsPage({ user }: { user: User }) {
               </div>
               <p className="ana-method-note">
                 <DatabaseZap size={14} />
-                口径：近 20 分钟最多保留 12 个点，同一科室每 10 秒合并为一个采样区间；至少
-                3 点且真实跨度满 20 秒才以滑动平均和线性趋势外推，突发停诊等事件不在模型内。
+                口径：近 20 分钟最多保留 12 个点，同一科室每 10 秒合并为一个采样区间；至少 3
+                点且真实跨度满 20 秒才以滑动平均和线性趋势外推，突发停诊等事件不在模型内。
                 样本不足显示“—”，不会把当前负荷标成预测。
               </p>
               <div className="ana-insight-row">
@@ -449,7 +451,7 @@ export default function AnalyticsPage({ user }: { user: User }) {
               <article className={`ana-department ana-level-${item.level}`} key={item.deptId}>
                 <div className="ana-department-top">
                   <div>
-                    <span className="ana-dept-code">{item.code ?? `DEPT-${item.deptId}`}</span>
+                    <span className="ana-dept-code">科室编号 {item.deptId}</span>
                     <h3>{item.name}</h3>
                   </div>
                   <span className={`ana-level ana-level-chip-${item.level}`}>
@@ -543,7 +545,7 @@ export default function AnalyticsPage({ user }: { user: User }) {
                   ) : (
                     <div className="ana-forecast-empty">
                       <small>未来两小时</small>
-                      <b>样本不足，暂不预测</b>
+                      <b>—</b>
                       <span>{item.forecastNote}</span>
                     </div>
                   )}
@@ -589,9 +591,7 @@ export default function AnalyticsPage({ user }: { user: User }) {
               <RotateCcw size={25} />
             </span>
             <h2 id="rush-hour-dialog-title">重置早高峰演示场景？</h2>
-            <p>
-              该操作会恢复科室队列、3 号排班余量和布洛芬库存，并保留已有业务记录与患者档案。
-            </p>
+            <p>该操作会恢复科室队列、3 号排班余量和布洛芬库存，并保留已有业务记录与患者档案。</p>
             <div className="ana-dialog-scenarios">
               <span>CT 室 18 人</span>
               <span>B 超 12 人</span>
@@ -612,7 +612,11 @@ export default function AnalyticsPage({ user }: { user: User }) {
                 onClick={() => void resetRushHour()}
                 disabled={resetting}
               >
-                {resetting ? <RefreshCw size={16} className="ana-spin" /> : <CheckCircle2 size={16} />}
+                {resetting ? (
+                  <RefreshCw size={16} className="ana-spin" />
+                ) : (
+                  <CheckCircle2 size={16} />
+                )}
                 {resetting ? '正在重置…' : '确认恢复演示场景'}
               </button>
             </div>

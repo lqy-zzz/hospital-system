@@ -44,16 +44,15 @@ export function CongestionChart({ data }: { data: Congestion[] }) {
         itemWidth: 12,
         itemHeight: 8,
         textStyle: { color: '#64748b', fontSize: 12 },
-        data: hasForecast
-          ? ['当前排队', '1 小时预测', '2 小时预测']
-          : ['当前排队'],
+        data: hasForecast ? ['当前排队', '1 小时预测', '2 小时预测'] : ['当前排队'],
       },
-      grid: { left: 112, right: 34, top: 44, bottom: 24, containLabel: false },
+      grid: { left: 112, right: 68, top: 44, bottom: 24, containLabel: false },
       xAxis: {
         type: 'value',
         minInterval: 1,
         name: '排队人数',
-        nameTextStyle: { color: '#94a3b8', fontSize: 11, padding: [0, 0, 0, -18] },
+        nameGap: 10,
+        nameTextStyle: { color: '#94a3b8', fontSize: 11, padding: 0 },
         axisLabel: { color: '#64748b', fontSize: 11 },
         splitLine: { lineStyle: { color: '#e8eff5', type: 'dashed' } },
         axisLine: { show: false },

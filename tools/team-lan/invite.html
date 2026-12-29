@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>加入团队 · SmartHIS</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #f4f4f4;
+        color: #161616;
+        font:
+          15px/1.6 'Microsoft YaHei',
+          sans-serif;
+      }
+      header {
+        background: #005d5d;
+        color: white;
+        padding: 0 24px;
+        line-height: 48px;
+      }
+      main {
+        margin: 12vh auto 0;
+        padding: 32px;
+        width: min(440px, 94%);
+        background: white;
+        border: 1px solid #e0e0e0;
+      }
+      h1 {
+        margin: 0;
+        font-size: 24px;
+      }
+      h1::after {
+        content: '';
+        display: block;
+        margin-top: 8px;
+        width: 26px;
+        height: 3px;
+        background: #007d79;
+      }
+      p {
+        color: #525252;
+        margin: 18px 0;
+      }
+      input,
+      button {
+        width: 100%;
+        height: 46px;
+        font: inherit;
+        padding: 0 12px;
+        border: none;
+      }
+      input {
+        margin: 6px 0;
+        background: #f4f4f4;
+        border-bottom: 1px solid #8d8d8d;
+      }
+      button {
+        background: #0f62fe;
+        color: white;
+        margin-top: 16px;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #0043ce;
+      }
+      [role='alert'] {
+        color: #be1e2d;
+        font-size: 14px;
+      }
+    </style>
+  </head>
+  <body>
+    <header><b>SmartHIS</b>　智慧门诊</header>
+    <main>
+      <h1>加入团队</h1>
+      <p>请粘贴组长发来的完整邀请链接或邀请码。实训请使用虚构资料和独立密码。</p>
+      <form method="post" action="/join">
+        <label for="invite">团队邀请码</label>
+        <input id="invite" name="invite" autocomplete="off" autocapitalize="off" spellcheck="false"
+          maxlength="512" placeholder="粘贴邀请码或完整邀请链接" aria-describedby="error" required />
+        <div id="error" role="alert"></div>
+        <button>进入智慧门诊</button>
+      </form>
+    </main>
+    <script>
+      const form = document.querySelector('form')
+      const input = document.querySelector('#invite')
+      const error = document.querySelector('#error')
+      if (location.search === '?retry')
+        error.textContent = '邀请码不匹配，请复制完整邀请链接重试。邀请码区分大小写。'
+      input.addEventListener('input', () => { error.textContent = '' })
+      form.addEventListener('submit', (event) => {
+        const prefix = location.origin + '/#join='
+        let value = input.value.trim().replace(/^`(.*)`$/, '$1').trim()
+        if (value.startsWith(prefix)) value = value.slice(prefix.length)
+        // 聊天工具可能在换行处加入空格或零宽字符。保留大小写及所有有效字符。
+        value = value.replace(/[\s\u200B-\u200D\uFEFF]/g, '')
+        if (!/^[A-Za-z0-9_-]{1,64}$/.test(value)) {
+          event.preventDefault()
+          error.textContent = '请粘贴当前站点的完整邀请链接（含 #join= 后的内容），或只粘贴邀请码。'
+          input.focus()
+          return
+        }
+        input.value = value
+      })
+      function joinFromLink() {
+        if (!location.hash.startsWith('#join=')) return
+        const fragment = location.hash.slice(6)
+        history.replaceState(null, '', '/')
+        try {
+          input.value = decodeURIComponent(fragment)
+        } catch {
+          error.textContent = '邀请链接不完整，请重新复制。'
+          return
+        }
+        form.requestSubmit()
+      }
+      window.addEventListener('hashchange', joinFromLink)
+      joinFromLink()
+    </script>
+  </body>
+</html>

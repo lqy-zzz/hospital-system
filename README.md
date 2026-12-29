@@ -5,11 +5,27 @@
 
 ---
 
+## SmartHIS v3.0.0
+
+[正式版下载](https://github.com/lqy-zzz/hospital-system/releases/tag/v3.0.0) · [六人分支整合与验收记录](docs/verification/v3.0.0.md)
+
+本版沿用临床工作台 v1.3 的界面与数据库迁移编号。团队环境请使用虚构资料，模拟验证码会在页面显示。
+
+云主机实训可参考[云端团队部署和打包说明](tools/cloud/README.md)。启动包不含本地团队账号、密钥或业务数据。
+
+医生从门诊服务队列进入患者全景，在同一页核对过敏史、录入体征、撰写病历、预检并提交处方、申请检查。分诊和病历助手默认使用本地规则，仅用于虚构病例实训。医生确认后才更新优先级或保存病历。
+
+- [局域网共用团队库](docs/QUICKSTART.md#局域网共用团队库) · [团队自行注册与持久化启动](docs/QUICKSTART.md#团队自行注册) · [团队登录页](docs/verification/accounts/team-login.png) · [门诊和服务队列](docs/verification/accounts/team-departments.png)
+- [启动与五角色演示](docs/QUICKSTART.md) · [新增接口](docs/API_CONTRACT.md#8-患者全景与临床工作区) · [验收结果与截图](docs/verification/o3/README.md)
+- [账号注册、员工审核与找回密码](docs/verification/accounts/README.md) · [登录页实景](docs/verification/accounts/login.png)
+- 已有开发库请先备份。v1.1 依次运行 [v1.2](docs/migrations/v1.2.sql) 和 [v1.3](docs/migrations/v1.3.sql) 增量迁移。v1.2 仅需执行 v1.3。完整建表脚本会删除重建同名表，只用于空白演示库。
+- [门诊服务队列](docs/verification/o3/queue.png) · [患者全景](docs/verification/o3/chart.png) · [门诊楼导诊](docs/verification/o3/route.png) · [运营指挥台](docs/verification/o3/analytics.png)
+
 ## 1 最新技术栈
 
 | 层级 | 技术选型 |
 | :--- | :--- |
-| **后端** | **Java 21 LTS**（Virtual Threads + Record DTO）+ **Spring Boot 4.x**（Spring Framework 7 / Jakarta EE 11）+ **MyBatis-Plus 3.5.18+**（`mybatis-plus-spring-boot4-starter`） |
+| **后端** | **Java 21 LTS**（Virtual Threads + Record DTO）+ **Spring Boot 4.2.1**（Spring Framework 7 / Jakarta EE 11）+ **MyBatis-Plus 3.5.19**（`mybatis-plus-spring-boot4-starter`） |
 | **安全与文档** | Spring Security 7 + JWT（5 角色 RBAC）+ SpringDoc OpenAPI 3（Swagger UI） |
 | **数据库与测试** | MySQL 8.4 / 8.0（生产与演示）+ H2（MySQL 兼容模式，零配置 `mvnw test`）+ JUnit 5 |
 | **前端** | **React 19 + TypeScript 5 + Vite 6 + Tailwind CSS v4 + Lucide Icons + ECharts 5** |
@@ -77,6 +93,6 @@
 - 工程总宪法与 Codex 规则：[AGENTS.md](./AGENTS.md)
 - 数据库建表 SQL：[docs/schema.sql](./docs/schema.sql)
 - 早高峰演示种子数据：[docs/seed_demo.sql](./docs/seed_demo.sql)
-- 统一接口契约 v1.1：[docs/API_CONTRACT.md](./docs/API_CONTRACT.md)
+- 统一接口契约 v1.2：[docs/API_CONTRACT.md](./docs/API_CONTRACT.md)
 - Codex 主控启动提示词：[docs/CODEX_MASTER_PROMPT.md](./docs/CODEX_MASTER_PROMPT.md) · **OpenMRS O3 中文临床重构指令**：[docs/CODEX_O3_REDESIGN_PROMPT.md](./docs/CODEX_O3_REDESIGN_PROMPT.md)
 - 八大实训文档交付体系（含规范 Word 版与高清工程图）：[docs/deliverables/README.md](./docs/deliverables/README.md)

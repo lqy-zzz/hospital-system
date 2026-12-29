@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
+@org.springframework.test.context.TestPropertySource(properties = "smarthis.demo-sms=true")
 @DirtiesContext
 class WorkflowTest extends IntegrationTest {
     @Autowired WebApplicationContext context;
@@ -320,10 +321,16 @@ class WorkflowTest extends IntegrationTest {
 
     @Test
     void selfRegistrationAndCancellation() throws Exception {
+        String code =
+                request(null, "/auth/patient-sms/signup", "{\"phone\":\"13800000911\"}", 200)
+                        .path("demoCode")
+                        .asString();
         String account =
                 """
-                {"username":"demo_user","password":"123456","realName":"演示用户","role":"ADMIN"}
-                """;
+                {"username":"demo_user","password":"123456","realName":"演示用户","role":"ADMIN",
+                 "phone":"13800000911","code":"%s"}
+                """
+                        .formatted(code);
         var user = request(null, "/auth/register", account, 200);
         assertThat(user.path("role").asString()).isEqualTo("PATIENT");
         request(null, "/auth/register", account, 409);

@@ -36,6 +36,7 @@ public class JwtService {
                         .issuedAt(now)
                         .expiresAt(now.plusSeconds(7200))
                         .claim("role", user.role)
+                        .claim("cv", user.credentialVersion)
                         .build();
         return encoder.encode(
                         JwtEncoderParameters.from(

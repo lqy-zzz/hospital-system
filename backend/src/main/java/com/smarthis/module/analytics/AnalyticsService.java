@@ -14,6 +14,7 @@ public interface AnalyticsService {
             long totalSavedMinutes,
             BigDecimal averageSavedMinutes,
             long lowStock,
+            boolean demoData,
             LocalDateTime generatedAt) {}
 
     record ForecastPoint(

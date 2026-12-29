@@ -35,6 +35,9 @@ public class AnalyticsServiceImpl implements AnalyticsService {
     private static final int MINIMUM_SAMPLE_COUNT = 3;
     private static final int MAXIMUM_SAMPLE_COUNT = 12;
 
+    @org.springframework.beans.factory.annotation.Value("${smarthis.demo-data:true}")
+    private boolean demoData;
+
     private final AnalyticsMapper revenueStats;
     private final JdbcClient db;
     private final DepartmentMapper departments;
@@ -91,8 +94,8 @@ public class AnalyticsServiceImpl implements AnalyticsService {
         BigDecimal averageSavedMinutes =
                 decimal(
                                 db.sql(
-                                                "select coalesce(avg(saved_minutes),0) from exam_order"
-                                                        + " where created_at>=CURRENT_DATE")
+                                                "select coalesce(avg(saved_minutes),0) from"
+                                                    + " exam_order where created_at>=CURRENT_DATE")
                                         .query(BigDecimal.class)
                                         .single())
                         .setScale(1, RoundingMode.HALF_UP);
@@ -110,6 +113,7 @@ public class AnalyticsServiceImpl implements AnalyticsService {
                 totalSavedMinutes,
                 averageSavedMinutes,
                 lowStock,
+                demoData,
                 LocalDateTime.now());
     }
 
@@ -163,9 +167,9 @@ public class AnalyticsServiceImpl implements AnalyticsService {
                 samples.size() < 2
                         ? 0
                         : Duration.between(
-                                                samples.getFirst().sampledAt(),
-                                                samples.getLast().sampledAt())
-                                        .toSeconds();
+                                        samples.getFirst().sampledAt(),
+                                        samples.getLast().sampledAt())
+                                .toSeconds();
         if (samples.size() < MINIMUM_SAMPLE_COUNT) {
             return new Forecast(
                     false,
@@ -199,9 +203,7 @@ public class AnalyticsServiceImpl implements AnalyticsService {
         double rawPeakValley = (maximum + 1) / (movingAverage + 1);
         double peakValley = clamp(rawPeakValley, 0.5, 3.0);
         double rawHourlyTrend =
-                (samples.getLast().queue() - samples.getFirst().queue())
-                        * 3600.0
-                        / windowSeconds;
+                (samples.getLast().queue() - samples.getFirst().queue()) * 3600.0 / windowSeconds;
         double hourlyTrendCap = Math.max(2, movingAverage * 0.35);
         double hourlyTrend = clamp(rawHourlyTrend, -hourlyTrendCap, hourlyTrendCap);
         int firstQueue =
@@ -221,9 +223,7 @@ public class AnalyticsServiceImpl implements AnalyticsService {
                                                 + movingAverage * 0.65
                                                 + hourlyTrend * 0.5));
         List<ForecastPoint> points =
-                List.of(
-                        point(1, firstQueue, avgMinutes),
-                        point(2, secondQueue, avgMinutes));
+                List.of(point(1, firstQueue, avgMinutes), point(2, secondQueue, avgMinutes));
         return new Forecast(
                 true,
                 "基于近 20 分钟 "
@@ -239,17 +239,12 @@ public class AnalyticsServiceImpl implements AnalyticsService {
     private ForecastPoint point(int hourOffset, int queue, int avgMinutes) {
         int wait = queue * avgMinutes;
         int load = loadPercent(wait);
-        return new ForecastPoint(
-                hourOffset,
-                hourOffset + " 小时后",
-                queue,
-                wait,
-                load,
-                level(wait));
+        return new ForecastPoint(hourOffset, hourOffset + " 小时后", queue, wait, load, level(wait));
     }
 
     private List<SampledQueue> recordSample(long deptId, int queue, Instant sampledAt) {
-        ArrayDeque<SampledQueue> history = queueSamples.computeIfAbsent(deptId, key -> new ArrayDeque<>());
+        ArrayDeque<SampledQueue> history =
+                queueSamples.computeIfAbsent(deptId, key -> new ArrayDeque<>());
         synchronized (history) {
             Instant cutoff = sampledAt.minus(SAMPLE_WINDOW);
             while (!history.isEmpty() && history.getFirst().sampledAt().isBefore(cutoff)) {
@@ -257,8 +252,7 @@ public class AnalyticsServiceImpl implements AnalyticsService {
             }
             SampledQueue last = history.peekLast();
             if (last != null
-                    && Duration.between(last.sampledAt(), sampledAt)
-                                    .compareTo(SAMPLE_INTERVAL)
+                    && Duration.between(last.sampledAt(), sampledAt).compareTo(SAMPLE_INTERVAL)
                             < 0) {
                 // 多窗口在同一采样区间内读取时合并：保留区间起点，以最新队列值覆盖该点。
                 history.removeLast();
@@ -280,6 +274,7 @@ public class AnalyticsServiceImpl implements AnalyticsService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public String reset() {
+        require(demoData, 403, "团队库不允许写入演示数据");
         for (var entry : RUSH_HOUR_QUEUES.entrySet()) {
             changed(
                     db.sql(

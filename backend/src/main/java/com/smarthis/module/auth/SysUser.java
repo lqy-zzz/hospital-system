@@ -19,6 +19,8 @@ public class SysUser {
     public Long deptId;
     public String onDutyStatus;
     public Boolean enabled;
+    public Boolean pendingReview;
+    @com.fasterxml.jackson.annotation.JsonIgnore public Integer credentialVersion;
     public LocalDateTime createdAt;
     public LocalDateTime updatedAt;
 }

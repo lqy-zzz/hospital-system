@@ -34,6 +34,7 @@ export type DoctorQueueItem = {
   queueNumber: number
   regFee: number
   status: 'WAITING'
+  triagePriority: 'NORMAL' | 'URGENT' | 'PRIORITY'
   checkedInAt: string
 }
 export type DoctorSummary = { completed: number; waiting: number; remainQuota: number }
@@ -56,6 +57,7 @@ export function getCurrentConsultation() {
   return get<CurrentConsultation | null>('/doctor/current-consultation')
 }
 export type Overview = {
+  demoData?: boolean
   registrations: number
   revenue: number
   blocked: number
@@ -154,6 +156,7 @@ export type Audit = {
   }[]
 }
 export type Room = {
+  zoneIndex?: number
   id: number
   name: string
   floorNo: number
@@ -256,7 +259,19 @@ export class ApiError extends Error {
 const api = axios.create({ baseURL: '/api/v1', timeout: 12000 })
 api.interceptors.request.use((config) => {
   const token = sessionStorage.getItem('his.token')
-  if (token && config.url !== '/auth/login' && config.url !== '/auth/register') {
+  if (
+    token &&
+    ![
+      '/auth/login',
+      '/auth/register',
+      '/auth/signup',
+      '/auth/reset-password',
+      '/auth/reset-options',
+      '/auth/patient-sms',
+      '/auth/patient-sms/signup',
+      '/auth/patient-sms/reset',
+    ].includes(config.url ?? '')
+  ) {
     config.headers.Authorization = 'Bearer ' + token
   }
   return config

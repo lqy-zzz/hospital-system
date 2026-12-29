@@ -1,11 +1,9 @@
-import { Component, useState, lazy, Suspense, type ReactNode } from 'react'
+import { Component, useEffect, useRef, useState, lazy, Suspense, type ReactNode } from 'react'
 import {
-  CalendarDays,
+  ArrowLeft,
   ChartNoAxesCombined,
-  ChevronRight,
-  ClipboardPlus,
   ContactRound,
-  Hospital,
+  CalendarDays,
   LogOut,
   Menu,
   Pill,
@@ -14,41 +12,80 @@ import {
   Stethoscope,
   WalletCards,
   X,
+  Grid3X3,
+  MapPin,
+  Search,
+  UserPlus,
+  Settings,
+  ChevronDown,
+  UserRound,
+  Cross,
 } from 'lucide-react'
-import { Brand } from './Brand'
-import type { User, Role } from '../api'
+import { get, type User } from '../api'
+import { go, sections, duty } from './navigation'
+import { Administration, Finder, DutySelect, roles } from './Console'
 import Patient from '../pages/patient'
 import Registration from '../pages/registration'
 import Doctor from '../pages/doctor'
 import Billing from '../pages/billing'
 import Pharmacy from '../pages/pharmacy'
-
+const Chart = lazy(() => import('../pages/doctor/Chart'))
 const Analytics = lazy(() => import('../pages/analytics'))
 const Scheduling = lazy(() => import('../pages/scheduling'))
 const Audit = lazy(() => import('../pages/audit'))
-const roles: Record<Role, string> = {
-  ADMIN: '管理员',
-  DOCTOR: '医生',
-  PATIENT: '患者',
-  CASHIER: '收费员',
-  PHARMACIST: '药师',
-}
 const menu = [
-  { name: '检查调度', icon: Route, page: Scheduling, roles: Object.keys(roles) },
-  { name: '处方审方', icon: ShieldPlus, page: Audit, roles: ['ADMIN', 'DOCTOR', 'PHARMACIST'] },
+  { path: '/queue', name: '门诊服务队列', icon: Stethoscope, page: Doctor, roles: ['DOCTOR'] },
   {
-    name: '患者档案',
+    path: '/registration',
+    name: '挂号与排班',
+    icon: CalendarDays,
+    page: Registration,
+    roles: ['ADMIN', 'PATIENT', 'CASHIER'],
+  },
+  {
+    path: '/patients',
+    name: '患者名录',
     icon: ContactRound,
     page: Patient,
     roles: ['ADMIN', 'PATIENT', 'DOCTOR', 'CASHIER'],
   },
-  { name: '挂号大厅', icon: ClipboardPlus, page: Registration, roles: ['ADMIN', 'PATIENT', 'CASHIER'] },
-  { name: '医生工作站', icon: Stethoscope, page: Doctor, roles: ['DOCTOR'] },
-  { name: '收费结算', icon: WalletCards, page: Billing, roles: ['ADMIN', 'CASHIER', 'PATIENT'] },
-  { name: '药房管理', icon: Pill, page: Pharmacy, roles: ['ADMIN', 'PHARMACIST'] },
-  { name: '运营看板', icon: ChartNoAxesCombined, page: Analytics, roles: ['ADMIN', 'DOCTOR'] },
+  {
+    path: '/scheduling',
+    name: '检查调度',
+    icon: Route,
+    page: Scheduling,
+    roles: Object.keys(roles),
+  },
+  {
+    path: '/audit',
+    name: '处方审方',
+    icon: ShieldPlus,
+    page: Audit,
+    roles: ['ADMIN', 'DOCTOR', 'PHARMACIST'],
+  },
+  {
+    path: '/billing',
+    name: '收费结算',
+    icon: WalletCards,
+    page: Billing,
+    roles: ['ADMIN', 'CASHIER', 'PATIENT'],
+  },
+  {
+    path: '/pharmacy',
+    name: '西药房发药',
+    icon: Pill,
+    page: Pharmacy,
+    roles: ['ADMIN', 'PHARMACIST'],
+  },
+  {
+    path: '/analytics',
+    name: '运营指挥台',
+    icon: ChartNoAxesCombined,
+    page: Analytics,
+    roles: ['ADMIN', 'DOCTOR'],
+  },
+  { path: '/admin', name: '系统管理', icon: Settings, page: Administration, roles: ['ADMIN'] },
 ]
-
 // 分包加载失败时保留导航与退出入口，切换菜单后重置当前页的错误状态。
 class PageBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false }
@@ -71,70 +108,216 @@ class PageBoundary extends Component<{ children: ReactNode }, { failed: boolean 
 }
 
 export default function Shell({ user, logout }: { user: User; logout: () => void }) {
-  const [active, select] = useState(menu[0])
-  const [open, expand] = useState(false)
-  const Page = active.page
+  const [path, locate] = useState(location.pathname),
+    [section, choose] = useState(0),
+    [open, expand] = useState(false),
+    [popup, show] = useState('')
+  const [me, identify] = useState(user),
+    [clinics, setClinics] = useState<{ id: number; name: string; deptType: string }[]>([]),
+    [clinic, change] = useState(0)
+  const dialog = useRef<HTMLDialogElement>(null)
   const visible = menu.filter((m) => m.roles.includes(user.role))
+  const home =
+    visible.find(
+      (m) =>
+        m.path ===
+        {
+          PHARMACIST: '/pharmacy',
+          ADMIN: '/analytics',
+          PATIENT: '/registration',
+          DOCTOR: '/queue',
+          CASHIER: '/registration',
+        }[user.role],
+    ) ?? visible[0]
+  const active = visible.find((m) => m.path === path) ?? home
+  const Page = active.page
+  const staff = ['ADMIN', 'DOCTOR', 'CASHIER'].includes(user.role)
+  const patientId = Number(path.match(/^\/patients\/(\d+)\/chart$/)?.[1])
+  const allowed =
+    ['ADMIN', 'DOCTOR'].includes(user.role) ||
+    (user.role === 'PATIENT' && user.patientId === patientId)
+  const inChart = !!patientId && allowed
+  const doctor = user.role === 'DOCTOR'
+  function reload() {
+    show('')
+    get<User>('/auth/me')
+      .then(identify)
+      .catch(() => {})
+    window.dispatchEvent(new Event('his:duty'))
+  }
+  useEffect(() => {
+    function navigate() {
+      locate(location.pathname)
+      expand(false)
+      show('')
+      choose(0)
+      window.scrollTo(0, 0)
+    }
+    window.addEventListener('popstate', navigate)
+    get<typeof clinics>('/departments')
+      .then((rows) => setClinics(rows.filter((r) => r.deptType === 'OUTPATIENT')))
+      .catch(() => setClinics([]))
+    return () => window.removeEventListener('popstate', navigate)
+  }, [])
+  useEffect(() => {
+    if (popup) dialog.current?.showModal()
+    else dialog.current?.close()
+  }, [popup])
+  const nav = visible.map((m) => (
+    <button
+      key={m.path}
+      aria-current={!inChart && m === active ? 'page' : undefined}
+      onClick={() => go(m.path)}
+    >
+      <m.icon size={18} />
+      {m.path === '/patients' && user.role === 'PATIENT' ? '我的档案' : m.name}
+    </button>
+  ))
   return (
-    <div className="shell">
-      {open && <button className="backdrop" aria-label="关闭导航" onClick={() => expand(false)} />}
-      <aside className={open ? 'open' : ''}>
-        <Brand />
-        {['智能辅助', '门诊业务'].map((group, i) => (
-          <nav key={group}>
-            <h3>{group}</h3>
-            {visible
-              .filter((m) => Number(menu.indexOf(m) > 1) === i)
-              .map((m) => (
+    <div className="o3">
+      <div className="topbar">
+        <button aria-label="导航" className="hamburger" onClick={() => expand(!open)}>
+          <Menu />
+        </button>
+        <button className="wordmark" onClick={() => go(home.path)}>
+          <Cross size={21} strokeWidth={3} /> SmartHIS <span>智慧门诊</span>
+        </button>
+        <button className="clinic" aria-label="切换院区与诊室" onClick={() => show('clinic')}>
+          <MapPin size={17} />
+          <span>总院门诊部 · {clinics.find((c) => c.id === clinic)?.name ?? '全部诊室'}</span>
+          <ChevronDown size={14} />
+        </button>
+        <div className="grow" />
+        {staff && (
+          <>
+            <button title="全局患者快搜" onClick={() => show('search')}>
+              <Search />
+            </button>
+            <button title="快速建档" onClick={() => go('/patients/new')}>
+              <UserPlus />
+            </button>
+          </>
+        )}
+        <button title="当前用户" onClick={() => show('account')}>
+          <UserRound />
+          <span>
+            {me.realName}
+            {doctor ? ' · ' + duty[me.onDutyStatus] : ''}
+          </span>
+          <ChevronDown size={14} />
+        </button>
+        <button title="切换应用" onClick={() => show('apps')}>
+          <Grid3X3 />
+        </button>
+      </div>
+      {open && <button className="veil" aria-label="关闭导航" onClick={() => expand(false)} />}
+      <div className={'rail ' + (open ? 'reveal' : '')}>
+        <nav>
+          {inChart ? (
+            <>
+              <button className="return" onClick={() => go(doctor ? '/queue' : '/patients')}>
+                <ArrowLeft size={16} />
+                {doctor ? '返回服务队列' : '返回患者档案'}
+              </button>
+              {sections.map(([label, Icon], i) => (
                 <button
-                  key={m.name}
-                  aria-current={m === active ? 'page' : undefined}
+                  key={label}
+                  aria-current={section === i ? 'page' : undefined}
                   onClick={() => {
-                    select(m)
+                    choose(i)
                     expand(false)
+                    window.scrollTo(0, 0)
                   }}
                 >
-                  <m.icon size={19} />
-                  {m.name}
+                  <Icon size={18} />
+                  {label}
                 </button>
               ))}
-          </nav>
-        ))}
-        <div className="mt-auto p-3 text-sm text-slate-500 flex gap-2 items-center">
-          <Hospital size={18} />
-          本地实训演示
-        </div>
-      </aside>
-      <div className="workspace">
-        <header>
-          <button className="nav-open" aria-label="导航" onClick={() => expand(!open)}>
-            {open ? <X /> : <Menu />}
-          </button>
-          <div className="breadcrumb">
-            智慧门诊 <ChevronRight size={15} />
-            <b>{active.name}</b>
-          </div>
-          <div className="date">
-            <CalendarDays size={16} />
-            {new Date().toLocaleDateString('zh-CN', { dateStyle: 'full' })}
-          </div>
-          <span className="avatar">{user.realName[0]}</span>
-          <div className="who">
-            <b>{user.realName}</b>
-            <small>{roles[user.role]}</small>
-          </div>
-          <button title="退出登录" aria-label="退出登录" onClick={logout}>
-            <LogOut size={19} />
-          </button>
-        </header>
-        <main className="content">
-          <PageBoundary key={active.name}>
-            <Suspense fallback={<p>正在加载…</p>}>
-              <Page user={user} />
-            </Suspense>
-          </PageBoundary>
-        </main>
+            </>
+          ) : (
+            nav
+          )}
+        </nav>
       </div>
+      <main className="o3-main">
+        <PageBoundary key={path}>
+          <Suspense fallback={<p>正在加载…</p>}>
+            {patientId && !allowed ? (
+              <p role="alert">无权查看此档案</p>
+            ) : inChart ? (
+              <Chart user={me} id={patientId} section={section} choose={choose} />
+            ) : (
+              <div className="content">
+                {path === '/patients/new' && staff ? (
+                  <Patient user={user} creating />
+                ) : active.path === '/registration' ? (
+                  <Registration key={clinic} clinic={clinic} user={me} />
+                ) : active.path === '/queue' ? (
+                  <Doctor user={me} clinic={clinic} identify={identify} />
+                ) : (
+                  <Page user={me} />
+                )}
+              </div>
+            )}
+          </Suspense>
+        </PageBoundary>
+      </main>
+      <dialog
+        ref={dialog}
+        className={'overlay ' + popup}
+        onCancel={() => show('')}
+        onClick={(e) => {
+          if (e.target === dialog.current) show('')
+        }}
+      >
+        <div>
+          <button className="dismiss" aria-label="关闭" onClick={() => show('')}>
+            <X size={18} />
+          </button>
+          {popup === 'apps' && (
+            <>
+              <h2>切换应用</h2>
+              <div className="apps-grid">{nav}</div>
+            </>
+          )}
+          {popup === 'search' && <Finder cashier={user.role === 'CASHIER'} />}
+          {popup === 'account' && (
+            <>
+              <h2>
+                {user.realName} · {roles[user.role]}
+              </h2>
+              {doctor && <DutySelect refresh={reload} />}
+              <button
+                onClick={() => {
+                  history.replaceState({}, '', '/')
+                  logout()
+                }}
+              >
+                <LogOut size={17} />
+                退出登录
+              </button>
+            </>
+          )}
+          {popup === 'clinic' && (
+            <>
+              <h2>总院门诊部</h2>
+              <p>选择当前工作诊室，医生队列仅显示本人排班。</p>
+              {[{ id: 0, name: '全部诊室' }, ...clinics].map((c) => (
+                <button
+                  key={c.id}
+                  aria-pressed={clinic === c.id}
+                  onClick={() => {
+                    change(c.id)
+                    show('')
+                  }}
+                >
+                  {c.name}
+                </button>
+              ))}
+            </>
+          )}
+        </div>
+      </dialog>
     </div>
   )
 }

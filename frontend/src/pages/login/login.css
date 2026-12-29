@@ -1,0 +1,288 @@
+.login {
+  --bar: 48px;
+  min-height: 100dvh;
+  padding: calc(var(--bar) + 28px) 24px 28px;
+  display: grid;
+  place-items: center;
+  background: #f4f4f4;
+}
+.login .topbar > div {
+  display: flex;
+  align-items: center;
+  height: 100%;
+}
+.login .wordmark span {
+  display: inline;
+}
+.login .clinic {
+  gap: 8px;
+}
+.access-wrap {
+  width: min(1120px, 100%);
+  min-width: 0;
+}
+.access-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(380px, 44%, 492px);
+  background: white;
+  border: 1px solid var(--line);
+}
+.campus {
+  display: block;
+  position: relative;
+}
+.campus .hospital {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 42% center;
+}
+.access-form {
+  min-width: 0;
+  align-self: center;
+  padding: 42px 48px;
+}
+.access-form fieldset {
+  min-inline-size: 0;
+}
+.access-title,
+.password-line,
+.demo-roles p {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.access-title {
+  margin-bottom: 24px;
+}
+.access-title h1 {
+  font-size: 24px;
+  font-weight: 600;
+  position: relative;
+  padding-bottom: 10px;
+}
+.access-title h1:after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  background: var(--accent);
+  width: 24px;
+  height: 3px;
+}
+.access-form .access-link {
+  color: var(--main);
+  padding: 4px 0;
+  font-size: 14px;
+}
+.access-form .access-link:hover {
+  text-decoration: underline;
+}
+.access-form label,
+.password-line {
+  display: flex;
+  margin: 16px 0 6px;
+  font-weight: 500;
+}
+.password-line label {
+  margin: 0;
+}
+.access-field,
+.access-form select {
+  width: 100%;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  background: #f4f4f4;
+  border-bottom: 1px solid #8d8d8d;
+  border-radius: 0;
+}
+.access-field svg {
+  width: 18px;
+  color: var(--sub);
+  flex: none;
+}
+.access-field input {
+  min-width: 0;
+  flex: 1;
+  height: 100%;
+  outline: 0;
+}
+.access-field button {
+  height: 100%;
+  padding: 0 12px;
+  margin-right: -12px;
+}
+.access-field:focus-within,
+.access-form select:focus {
+  outline: 2px solid var(--main);
+  outline-offset: -2px;
+}
+.access-form button:focus-visible {
+  outline: 2px solid var(--main);
+  outline-offset: 2px;
+}
+.login .access-form .primary {
+  margin-top: 24px;
+  font-size: 16px;
+  gap: 10px;
+}
+.access-form :is([role='alert'], [role='status'], .reset-help) {
+  font-size: 13px;
+  margin: 14px 0 0;
+  padding: 10px 12px;
+  border-radius: 0;
+  border-left: 3px solid var(--danger);
+}
+.access-form [role='status'] {
+  color: #044317;
+  background: #defbe6;
+  border-color: var(--success);
+}
+.access-help {
+  font-size: 13px;
+  color: var(--sub);
+  margin-top: 6px;
+}
+.access-form .reset-help {
+  background: var(--soft);
+  border-color: var(--main);
+}
+.demo-roles {
+  border-top: 1px solid var(--line);
+  padding-top: 22px;
+  margin-top: 30px;
+}
+.demo-roles p {
+  font-weight: 600;
+}
+.demo-roles span {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--sub);
+}
+.demo-roles > div {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+  margin-top: 12px;
+}
+.demo-roles button {
+  font-size: 13px;
+  height: 66px;
+  flex-direction: column;
+  gap: 5px;
+  border: 1px solid var(--line);
+}
+.demo-roles button svg {
+  color: var(--teal);
+}
+.demo-roles button:not(:disabled):hover,
+.demo-roles button[aria-pressed='true'] {
+  color: var(--teal);
+  background: #e3f5f3;
+  border-color: var(--accent);
+}
+@media (max-width: 950px) {
+  .access-form {
+    padding: 32px 28px;
+  }
+}
+@media (max-width: 760px) {
+  .access-wrap {
+    max-width: 460px;
+  }
+  .access-panel {
+    display: block;
+  }
+  .campus {
+    height: clamp(100px, 18dvh, 158px);
+  }
+  .login .topbar .clinic {
+    display: none;
+  }
+  .login {
+    padding: calc(var(--bar) + 20px) 14px 20px;
+  }
+  .login .topbar .wordmark {
+    padding: 0 12px;
+    gap: 6px;
+  }
+  .access-form {
+    padding: 26px 20px;
+  }
+  .access-field input {
+    font-size: 16px;
+  }
+  .demo-roles > div {
+    gap: 4px;
+  }
+}
+@media (max-width: 360px) {
+  .access-form {
+    padding: 24px 12px;
+  }
+  .demo-roles button {
+    font-size: 12px;
+  }
+}
+
+.reset-modes {
+  display: flex;
+  border-bottom: 1px solid var(--line);
+}
+.reset-modes button {
+  flex: 1;
+  border-bottom: 3px solid transparent;
+  padding: 9px 4px;
+}
+.reset-modes button[aria-pressed='true'] {
+  color: var(--teal);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+.sms-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 108px;
+  gap: 8px;
+}
+.sms-send {
+  color: var(--main);
+  border: 1px solid var(--main);
+}
+.sms-send:hover:not(:disabled) {
+  background: var(--soft);
+}
+.sms-send:disabled {
+  opacity: 1;
+  color: var(--sub);
+  border-color: var(--line);
+}
+.sms-message {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.sms-message strong {
+  font-size: 19px;
+  letter-spacing: 2px;
+  user-select: all;
+}
+@media (max-width: 420px) {
+  .sms-message {
+    font-size: 12px;
+  }
+  .sms-line .access-field svg {
+    display: none;
+  }
+  .sms-line .access-field {
+    padding-inline: 8px;
+  }
+}

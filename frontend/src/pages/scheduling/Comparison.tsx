@@ -27,8 +27,8 @@ export default function Comparison({ plan }: { plan: Plan }) {
           barWidth: 14,
           itemStyle: { borderRadius: [0, 4, 4, 0] },
           data: [
-            { value: plan.optimizedMinutes, itemStyle: { color: '#0284c7' } },
-            { value: plan.naiveMinutes, itemStyle: { color: '#b4c7d9' } },
+            { value: plan.optimizedMinutes, itemStyle: { color: '#007d79' } },
+            { value: plan.naiveMinutes, itemStyle: { color: '#a8a8a8' } },
           ],
           label: {
             show: true,
@@ -53,7 +53,9 @@ export default function Comparison({ plan }: { plan: Plan }) {
       ref={ref}
       className="h-20"
       role="img"
-      aria-label={'传统顺序 ' + plan.naiveMinutes + ' 分钟，智能调度 ' + plan.optimizedMinutes + ' 分钟'}
+      aria-label={
+        '传统顺序 ' + plan.naiveMinutes + ' 分钟，智能调度 ' + plan.optimizedMinutes + ' 分钟'
+      }
     />
   )
 }

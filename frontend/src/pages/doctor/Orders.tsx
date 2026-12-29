@@ -1,0 +1,272 @@
+import { useState, useEffect, useRef } from 'react'
+import { Trash2, Plus, ShieldAlert } from 'lucide-react'
+import {
+  ApiError,
+  get,
+  post,
+  type Drug,
+  type Catalog,
+  type Audit,
+  type AuditHit,
+  type Item,
+} from '../../api'
+import { cases, hasDemoCases } from '../audit'
+import type { Context } from './Assist'
+type Line = Item & { dosageUsage: string }
+function Hits({ hits }: { hits: AuditHit[] }) {
+  return (
+    <>
+      {hits.map((h, i) => (
+        <div key={i} className={h.severity === 'BLOCK' ? 'risk-detail' : 'caution'}>
+          <b>{h.drugs.join('、')}</b>
+          <p>{h.reason}</p>
+          <p>{h.suggestion}</p>
+        </div>
+      ))}
+    </>
+  )
+}
+export function Orders({
+  profile,
+  current,
+  refresh,
+  preview = false,
+}: Context & { preview?: boolean }) {
+  const [drugs, setDrugs] = useState<(Drug & { stockQty: number; price: number })[]>([]),
+    [catalog, setCatalog] = useState<Catalog>()
+  const [lines, setLines] = useState<Line[]>([]),
+    [codes, setCodes] = useState<string[]>([]),
+    [audit, report] = useState<Audit>()
+  const [error, fail] = useState(''),
+    [notice, show] = useState(''),
+    [busy, lock] = useState(false),
+    [blocked, block] = useState<AuditHit[]>([])
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [demo, setDemo] = useState(false)
+  const [loaded, setLoaded] = useState(false)
+  useEffect(() => {
+    if (preview) void hasDemoCases().then(setDemo)
+    get<typeof drugs>('/pharmacy/drugs')
+      .then((list) => {
+        setDrugs(list)
+        setLoaded(true)
+      })
+      .catch((e) => fail(e.message))
+    if (!preview)
+      get<Catalog>('/scheduling/exam-items')
+        .then(setCatalog)
+        .catch((e) => fail(e.message))
+  }, [preview])
+  function edit(next: Line[]) {
+    setLines(next)
+    report(undefined)
+    show('')
+    fail('')
+  }
+  const valid =
+    lines.length > 0 &&
+    lines.every((l) => Number.isInteger(l.qty) && l.qty > 0 && drugs.some((d) => d.id === l.drugId))
+  const unused = drugs.find((d) => !lines.some((l) => l.drugId === d.id))
+  async function submit(kind: 'check' | 'rx' | 'exam') {
+    lock(true)
+    show('')
+    fail('')
+    report(undefined)
+    const regId = current?.id
+    try {
+      if (kind === 'check')
+        report(
+          await post<Audit>('/audit/prescription', {
+            patientId: profile.id,
+            items: lines.map(({ drugId, qty }) => ({ drugId, qty })),
+          }),
+        )
+      else if (kind === 'rx' && regId) {
+        const result = await post<{ audit: Audit; prescription: { rxNo: string } }>(
+          '/doctor/prescriptions',
+          { regId, items: lines },
+        )
+        setLines([])
+        report(result.audit)
+        show('处方已开具，待缴费　' + result.prescription.rxNo)
+        refresh()
+      } else if (kind === 'exam' && regId) {
+        const order = await post<{
+          naiveMinutes: number
+          optimizedMinutes: number
+          savedMinutes: number
+        }>('/doctor/exam-orders', { regId, examCodes: codes })
+        setCodes([])
+        show(
+          '检查已开单，传统 ' +
+            order.naiveMinutes +
+            ' 分钟，推荐 ' +
+            order.optimizedMinutes +
+            ' 分钟，节省 ' +
+            order.savedMinutes +
+            ' 分钟。',
+        )
+        refresh()
+      }
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 422) {
+        block(e.auditHits)
+        dialog.current?.showModal()
+        refresh()
+      } else {
+        if (e instanceof ApiError && e.code === 409) refresh()
+        fail((e as Error).message)
+      }
+    } finally {
+      lock(false)
+    }
+  }
+  if (!preview && !current) return <p>请先叫号接诊此患者，再提交医嘱。</p>
+  return (
+    <>
+      <fieldset disabled={busy}>
+        <h3>{preview ? '处方预检' : '西药处方'}</h3>
+        {loaded && !drugs.length && <p className="hint">暂无药品，请联系药房维护药品目录。</p>}
+        {preview && demo && (
+          <>
+            <p className="hint">按当前患者的过敏史预检，仅替换药品，不会开单。</p>
+            <div className="actions">
+              {cases.map(([name, , items]) => (
+                <button
+                  className="outline-btn"
+                  key={name}
+                  onClick={() => edit(items.map((i) => ({ ...i, dosageUsage: '' })))}
+                >
+                  {name}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+        {lines.map((line, i) => {
+          const drug = drugs.find((d) => d.id === line.drugId)
+          const update = (change: Partial<Line>) =>
+            edit(lines.map((l, j) => (i === j ? { ...l, ...change } : l)))
+          return (
+            <div key={i} className="rx-line">
+              <div className="actions">
+                <select
+                  aria-label="选择药品"
+                  value={line.drugId}
+                  onChange={(e) =>
+                    update({ drugId: Number(e.target.value), dosageUsage: '', qty: 1 })
+                  }
+                >
+                  {drugs.map((d) => (
+                    <option
+                      disabled={d.id !== line.drugId && lines.some((l) => l.drugId === d.id)}
+                      key={d.id}
+                      value={d.id}
+                    >
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  aria-label="开药数量"
+                  type="number"
+                  min={1}
+                  value={line.qty || ''}
+                  onChange={(e) => update({ qty: Number(e.target.value) })}
+                />
+                {drug?.unit}
+                <button title="移除药品" onClick={() => edit(lines.filter((_, j) => j !== i))}>
+                  <Trash2 size={17} />
+                </button>
+              </div>
+              <small>
+                {drug?.spec}　库存 {drug?.stockQty}　单价 ¥{drug?.price.toFixed(2)}
+              </small>
+              {!preview && (
+                <input
+                  aria-label="用法用量"
+                  placeholder="请填写用法用量"
+                  maxLength={200}
+                  value={line.dosageUsage}
+                  onChange={(e) => update({ dosageUsage: e.target.value })}
+                />
+              )}
+            </div>
+          )
+        })}
+        <button
+          className="textlink"
+          disabled={!unused}
+          onClick={() => unused && edit([...lines, { drugId: unused.id, qty: 1, dosageUsage: '' }])}
+        >
+          <Plus size={16} />
+          添加药品
+        </button>
+        <div className="actions">
+          <button className="outline-btn" disabled={!valid} onClick={() => submit('check')}>
+            审方预检
+          </button>
+          {!preview && (
+            <button
+              className="solid"
+              disabled={!valid || lines.some((l) => !l.dosageUsage.trim())}
+              onClick={() => submit('rx')}
+            >
+              提交处方
+            </button>
+          )}
+        </div>
+        {audit && (
+          <div className="rowline">
+            <b>
+              {{ BLOCK: '阻断', WARN: '预警', PASS: '通过' }[audit.status]} · {audit.elapsedMs} 毫秒
+            </b>
+            <Hits hits={audit.hits} />
+          </div>
+        )}
+        {!preview && (
+          <>
+            <h3>检查申请</h3>
+            {catalog?.items.map((item) => (
+              <label key={item.examCode} className="check">
+                <input
+                  type="checkbox"
+                  checked={codes.includes(item.examCode)}
+                  onChange={(e) =>
+                    setCodes(
+                      e.target.checked
+                        ? [...codes, item.examCode]
+                        : codes.filter((c) => c !== item.examCode),
+                    )
+                  }
+                />
+                {item.name}
+                <small className="ml-auto">{item.durationMinutes} 分钟</small>
+              </label>
+            ))}
+            <button className="solid" disabled={!codes.length} onClick={() => submit('exam')}>
+              提交检查并规划路线
+            </button>
+          </>
+        )}
+      </fieldset>
+      {error && <p role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
+      {!preview && (
+        <dialog ref={dialog} className="overlay blocked">
+          <div>
+            <h2>
+              <ShieldAlert />
+              处方已阻断
+            </h2>
+            <p>已保留拦截记录，未生成账单。</p>
+            <Hits hits={blocked} />
+            <button className="solid" onClick={() => dialog.current?.close()}>
+              返回修改处方
+            </button>
+          </div>
+        </dialog>
+      )}
+    </>
+  )
+}

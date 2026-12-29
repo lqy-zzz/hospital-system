@@ -65,6 +65,7 @@ public class RegistrationServiceImpl implements RegistrationService {
         reg.deptId = slot.deptId;
         reg.regFee = slot.regFee;
         reg.status = "WAITING";
+        reg.triagePriority = "NORMAL";
         reg.checkedInAt = LocalDateTime.now();
         int last =
                 db.sql("select coalesce(max(queue_number),0) from registration where schedule_id=?")

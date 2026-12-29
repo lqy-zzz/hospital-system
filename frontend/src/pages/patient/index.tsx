@@ -1,3 +1,4 @@
+import { chart } from '../../layouts/navigation'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
   AlertTriangle,
@@ -15,14 +16,7 @@ import {
   Stethoscope,
   UserPlus,
 } from 'lucide-react'
-import {
-  ApiError,
-  get,
-  post,
-  put,
-  type PatientUpdate,
-  type User,
-} from '../../api'
+import { ApiError, get, post, put, type PatientUpdate, type User } from '../../api'
 
 type Gender = 'MALE' | 'FEMALE' | 'OTHER'
 type PatientSummary = {
@@ -35,7 +29,7 @@ type PatientSummary = {
   idCardMasked: string | null
   allergyTags: string
 }
-type ProfileDetail = PatientSummary & {
+export type ProfileDetail = PatientSummary & {
   userId: number | null
   bloodType: string | null
   emergencyNote: string | null
@@ -81,7 +75,7 @@ type ExamOrderRow = {
   savedMinutes: number | null
   createdAt: string
 }
-type HistoryData = {
+export type HistoryData = {
   registrations: RegistrationRow[]
   records: MedicalRecordRow[]
   prescriptions: PrescriptionRow[]
@@ -105,50 +99,50 @@ type FormFields = {
   idCardMasked: string
 }
 
-const css = `
+export const css = `
 .pf-grid { display: grid; grid-template-columns: minmax(330px, 40%) minmax(0, 1fr); gap: 20px; align-items: start; }
 .pf-stack { display: grid; gap: 18px; }
-.pf-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 20px 22px; min-width: 0; }
+.pf-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 2px; padding: 20px 22px; min-width: 0; }
 .pf-card h2 { font-size: 16px; font-weight: 650; display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
-.pf-card h2 svg { color: #0284c7; }
+.pf-card h2 svg { color: #0f62fe; }
 .pf-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; }
 .pf-kv { font-size: 13px; min-width: 0; }
 .pf-kv small { display: block; color: #63778e; margin-bottom: 3px; }
 .pf-kv b { font-weight: 600; word-break: break-all; }
 .pf-label { display: block; font-size: 13px; font-weight: 600; margin: 12px 0 5px; }
-.pf-input { width: 100%; border: 1px solid #d7e1ea; border-radius: 8px; height: 38px; padding: 0 10px; font-size: 14px; background: #fff; }
-.pf-input:focus { outline: 0; border-color: #0284c7; box-shadow: 0 0 0 3px #e1f4ff; }
+.pf-input { width: 100%; border: 1px solid #d7e1ea; border-radius: 2px; height: 38px; padding: 0 10px; font-size: 14px; background: #fff; }
+.pf-input:focus { outline: 0; border-color: #0f62fe; box-shadow: 0 0 0 3px #e1f4ff; }
 .pf-search { display: flex; gap: 8px; }
 .pf-search input { flex: 1; min-width: 0; }
-.pf-btn { border: 1px solid #d9e4ee; background: #fff; color: #456079; border-radius: 8px; padding: 7px 12px; font-size: 13px; font-weight: 600; }
+.pf-btn { border: 1px solid #d9e4ee; background: #fff; color: #456079; border-radius: 2px; padding: 7px 12px; font-size: 13px; font-weight: 600; }
 .pf-btn:hover:not(:disabled) { background: #f0f9ff; border-color: #7dd3fc; color: #0369a1; }
-.pf-btn-main { background: #0284c7; border-color: #0284c7; color: #fff; }
+.pf-btn-main { background: #0f62fe; border-color: #0f62fe; color: #fff; }
 .pf-btn-main:hover:not(:disabled) { background: #036da9; color: #fff; }
 .pf-list { display: grid; gap: 8px; margin-top: 14px; max-height: 360px; overflow: auto; }
-.pf-item { border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px 12px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pf-item { border: 1px solid #e2e8f0; border-radius: 2px; padding: 10px 12px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .pf-item[aria-selected='true'] { border-color: #38a8e4; background: #f0f9ff; }
 .pf-item-main { flex: 1; min-width: 160px; }
 .pf-item-main b { font-size: 14px; }
 .pf-item-meta { font-size: 12px; color: #63778e; margin-top: 2px; word-break: break-all; }
-.pf-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; border-radius: 6px; padding: 3px 8px; white-space: nowrap; }
+.pf-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; border-radius: 2px; padding: 3px 8px; white-space: nowrap; }
 .pf-danger { background: #fff1f2; color: #b91c1c; border: 1px solid #fecdd3; }
 .pf-warn { background: #fffbeb; color: #985007; border: 1px solid #fde68a; }
 .pf-success { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
 .pf-info { background: #f0f9ff; color: #0369a1; border: 1px solid #bae6fd; }
 .pf-muted { background: #f1f5f9; color: #475569; border: 1px solid #e2e8f0; }
-.pf-allergy { background: #fff1f2; border: 1px solid #fca5a5; border-left: 4px solid #ef4444; color: #b91c1c; border-radius: 9px; padding: 11px 13px; font-size: 13px; display: flex; align-items: center; gap: 8px; margin-bottom: 14px; font-weight: 600; }
-.pf-uncollected { background: #fffbeb; border: 1px solid #fde68a; border-left: 4px solid #f59e0b; color: #985007; border-radius: 9px; padding: 11px 13px; font-size: 13px; display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
-.pf-notice { background: #ecfdf5; border: 1px solid #a7f3d0; color: #047857; border-radius: 8px; padding: 10px 13px; font-size: 13px; margin: 12px 0; }
-.pf-alert { background: #fff1f2; border: 1px solid #fecdd3; color: #b91c1c; border-radius: 8px; padding: 10px 13px; font-size: 13px; margin: 12px 0; }
+.pf-allergy { background: #fff1f2; border: 1px solid #fca5a5; border-left: 4px solid #ef4444; color: #b91c1c; border-radius: 2px; padding: 11px 13px; font-size: 13px; display: flex; align-items: center; gap: 8px; margin-bottom: 14px; font-weight: 600; }
+.pf-uncollected { background: #fffbeb; border: 1px solid #fde68a; border-left: 4px solid #f59e0b; color: #985007; border-radius: 2px; padding: 11px 13px; font-size: 13px; display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
+.pf-notice { background: #ecfdf5; border: 1px solid #a7f3d0; color: #047857; border-radius: 2px; padding: 10px 13px; font-size: 13px; margin: 12px 0; }
+.pf-alert { background: #fff1f2; border: 1px solid #fecdd3; color: #b91c1c; border-radius: 2px; padding: 10px 13px; font-size: 13px; margin: 12px 0; }
 .pf-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
 .pf-timeline { display: grid; gap: 14px; }
-.pf-visit { border: 1px solid #e2e8f0; border-radius: 11px; padding: 14px 16px; }
+.pf-visit { border: 1px solid #e2e8f0; border-radius: 2px; padding: 14px 16px; }
 .pf-visit-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; }
 .pf-visit-head b { font-weight: 650; }
 .pf-visit-meta { font-size: 12px; color: #63778e; margin-top: 4px; }
 .pf-section { margin-top: 12px; border-top: 1px dashed #e2e8f0; padding-top: 10px; font-size: 13px; }
 .pf-section-title { display: flex; align-items: center; gap: 6px; font-weight: 650; margin-bottom: 6px; }
-.pf-section-title svg { width: 15px; height: 15px; color: #0284c7; }
+.pf-section-title svg { width: 15px; height: 15px; color: #0f62fe; }
 .pf-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 0; line-height: 1.5; }
 .pf-quote { color: #475569; font-size: 12px; margin: 3px 0 0 21px; }
 .pf-empty { color: #63778e; text-align: center; padding: 26px 10px; font-size: 13px; }
@@ -268,7 +262,7 @@ function publishProfile(userId: number | null, patientId: number | null, reason:
   )
 }
 
-export default function Page({ user }: { user: User }) {
+export default function Page({ user, creating = false }: { user: User; creating?: boolean }) {
   const [me, setMe] = useState<User>(user)
   const [profile, setProfile] = useState<ProfileDetail | null>(null)
   const [history, setHistory] = useState<HistoryData | null>(null)
@@ -289,6 +283,20 @@ export default function Page({ user }: { user: User }) {
   const canEdit = canDetail
   const visits = useMemo(() => (history ? groupHistory(history) : []), [history])
 
+  // 保存或取消后仍在 /patients/new。再次点击顶栏时路径不变，页面不会重新挂载。
+  useEffect(() => {
+    if (!creating || showCreate) return
+    function reopen() {
+      if (location.pathname !== '/patients/new') return
+      setCreateForm(blankForm())
+      setShowCreate(true)
+      setError('')
+      setNotice('')
+    }
+    window.addEventListener('popstate', reopen)
+    return () => window.removeEventListener('popstate', reopen)
+  }, [creating, showCreate])
+
   // 换账号、刷新或从登录页返回时清空上一账号的全部缓存数据，并重新核验绑定。
   useEffect(() => {
     let cancelled = false
@@ -300,7 +308,7 @@ export default function Page({ user }: { user: User }) {
     setKeyword('')
     setEditForm(null)
     setCreateForm(blankForm())
-    setShowCreate(false)
+    setShowCreate(creating)
     setNotice('')
     setError('')
     publishProfile(user.id, user.role === 'PATIENT' ? user.patientId : null, 'refresh')
@@ -339,7 +347,7 @@ export default function Page({ user }: { user: User }) {
       cancelled = true
       window.removeEventListener('his:expired', onExpired)
     }
-  }, [user.id, user.role, user.patientId, reloadKey])
+  }, [creating, user.id, user.role, user.patientId, reloadKey])
 
   async function doSearch(e?: FormEvent) {
     e?.preventDefault()
@@ -427,10 +435,10 @@ export default function Page({ user }: { user: User }) {
     }
     try {
       const created = await post<ProfileDetail>('/patients', payload)
-      setNotice(`建档成功：${created.name}（${created.patientNo}），证件号已自动脱敏。`)
       setCreateForm(blankForm())
       setShowCreate(false)
       await doSearch()
+      setNotice(`建档成功：${created.name}（${created.patientNo}），证件号已自动脱敏。`)
     } catch (err) {
       setError(describe(err))
     } finally {
@@ -443,11 +451,16 @@ export default function Page({ user }: { user: User }) {
       <style>{css}</style>
       <div className="pagehead">
         <div>
-          <h1>患者档案</h1>
+          <h1>{isPatient ? '我的档案' : '患者名录'}</h1>
+          {isPatient && me.patientId && (
+            <button className="textlink" onClick={() => chart(me.patientId!)}>
+              查看本人全景
+            </button>
+          )}
           <p>
             {isPatient
               ? '维护本人基本信息与过敏标签，查看历次就诊归档'
-              : '检索患者、窗口建档与采集过敏标签；收费员仅可检索与建档'}
+              : '按姓名、就诊卡号或手机号检索，核对身份后办理建档'}
           </p>
         </div>
         <button className="outline-btn" onClick={() => setReloadKey((k) => k + 1)}>
@@ -455,8 +468,16 @@ export default function Page({ user }: { user: User }) {
         </button>
       </div>
 
-      {notice && <div className="pf-notice" role="status">{notice}</div>}
-      {error && <div className="pf-alert" role="alert">{error}</div>}
+      {notice && (
+        <div className="pf-notice" role="status">
+          {notice}
+        </div>
+      )}
+      {error && (
+        <div className="pf-alert" role="alert">
+          {error}
+        </div>
+      )}
 
       {isPatient && profile?.allergyTags?.trim() && (
         <div className="pf-allergy">
@@ -488,11 +509,7 @@ export default function Page({ user }: { user: User }) {
                   <div className="pf-empty">暂无匹配的患者档案</div>
                 ) : (
                   list.map((row) => (
-                    <div
-                      key={row.id}
-                      className="pf-item"
-                      aria-selected={selectedId === row.id}
-                    >
+                    <div key={row.id} className="pf-item" aria-selected={selectedId === row.id}>
                       <div className="pf-item-main">
                         <b>{row.name}</b> · {genderLabel[row.gender] ?? row.gender}
                         <div className="pf-item-meta">
@@ -504,6 +521,11 @@ export default function Page({ user }: { user: User }) {
                           <AllergyBadge tags={row.allergyTags} />
                         </div>
                       </div>
+                      {canDetail && (
+                        <button className="textlink" onClick={() => chart(row.id)}>
+                          患者全景
+                        </button>
+                      )}
                       {canDetail ? (
                         <button
                           className="pf-btn"
@@ -511,7 +533,7 @@ export default function Page({ user }: { user: User }) {
                           disabled={busy}
                           onClick={() => selectPatient(row.id)}
                         >
-                          查看档案
+                          维护档案
                         </button>
                       ) : (
                         <span className="pf-badge pf-muted">仅检索/建档</span>
@@ -552,7 +574,11 @@ export default function Page({ user }: { user: User }) {
                     <button
                       className="pf-btn"
                       type="button"
-                      onClick={() => setShowCreate(false)}
+                      disabled={busy}
+                      onClick={() => {
+                        setCreateForm(blankForm())
+                        setShowCreate(false)
+                      }}
                     >
                       取消
                     </button>
@@ -660,15 +686,15 @@ export default function Page({ user }: { user: User }) {
                 <div className="pf-timeline">
                   {visits.map((v) => {
                     const reg = v.reg?.status
-                      ? regStatus[v.reg.status] ?? {
+                      ? (regStatus[v.reg.status] ?? {
                           label: v.reg.status,
                           tone: 'pf-muted',
-                        }
+                        })
                       : null
                     return (
                       <article className="pf-visit" key={v.regId}>
                         <div className="pf-visit-head">
-                          <ClipboardList size={16} color="#0284c7" />
+                          <ClipboardList size={16} color="#0f62fe" />
                           <b>{v.reg ? `挂号 ${v.reg.regNo}` : `挂号 #${v.regId}`}</b>
                           {reg && <Badge label={reg.label} tone={reg.tone} />}
                           <span className="pf-visit-meta">
@@ -677,8 +703,7 @@ export default function Page({ user }: { user: User }) {
                         </div>
                         <div className="pf-visit-meta">
                           {v.reg ? `建档时间 ${formatTime(v.reg.createdAt)}` : ''} · 病历{' '}
-                          {v.records.length} · 处方 {v.prescriptions.length} · 检查{' '}
-                          {v.exams.length}
+                          {v.records.length} · 处方 {v.prescriptions.length} · 检查 {v.exams.length}
                         </div>
 
                         {v.records.map((r) => (
@@ -719,9 +744,7 @@ export default function Page({ user }: { user: User }) {
                               </div>
                               <p className="pf-quote">
                                 开具 {formatTime(r.createdAt)}
-                                {r.dispensedAt
-                                  ? ` · 发药 ${formatTime(r.dispensedAt)}`
-                                  : ''}
+                                {r.dispensedAt ? ` · 发药 ${formatTime(r.dispensedAt)}` : ''}
                                 {r.status === 'AUDIT_BLOCKED'
                                   ? ' · 该处方已被前置审方阻断，不可缴费或发药'
                                   : ''}
@@ -745,7 +768,7 @@ export default function Page({ user }: { user: User }) {
                                 <span>{money(r.totalAmount)}</span>
                                 {r.savedMinutes != null && r.savedMinutes > 0 && (
                                   <span className="pf-badge pf-success">
-                                    DAG 省时 {r.savedMinutes} 分钟
+                                    智能调度省时 {r.savedMinutes} 分钟
                                   </span>
                                 )}
                               </div>
@@ -771,7 +794,7 @@ export default function Page({ user }: { user: User }) {
   )
 }
 
-function toForm(p: ProfileDetail): FormFields {
+export function toForm(p: ProfileDetail): FormFields {
   return {
     name: p.name,
     gender: p.gender,
@@ -784,7 +807,7 @@ function toForm(p: ProfileDetail): FormFields {
   }
 }
 
-function ProfileFields({
+export function ProfileFields({
   form,
   onChange,
   showIdCard = false,

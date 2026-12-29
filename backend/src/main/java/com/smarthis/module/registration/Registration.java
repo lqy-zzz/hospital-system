@@ -22,6 +22,7 @@ public class Registration {
     public Integer queueNumber;
     public BigDecimal regFee;
     public String status;
+    public String triagePriority;
     public LocalDateTime checkedInAt;
     public LocalDateTime consultStart;
     public LocalDateTime consultEnd;

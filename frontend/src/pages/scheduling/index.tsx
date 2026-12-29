@@ -1,3 +1,4 @@
+import FloorPlan from './FloorPlan'
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowDown,
@@ -81,7 +82,10 @@ export default function Scheduling({ user }: { user: User }) {
     setCalculating(true)
     const timer = window.setTimeout(async () => {
       try {
-        const result = await post<Plan>('/scheduling/optimize', { examCodes: codes, queueOverrides })
+        const result = await post<Plan>('/scheduling/optimize', {
+          examCodes: codes,
+          queueOverrides,
+        })
         if (current === revision.current) {
           setPlan(result)
           setSmart(true)
@@ -190,7 +194,9 @@ export default function Scheduling({ user }: { user: User }) {
                     type="checkbox"
                     checked={idx >= 0}
                     onChange={() =>
-                      change(idx < 0 ? [...codes, i.examCode] : codes.filter((c) => c !== i.examCode))
+                      change(
+                        idx < 0 ? [...codes, i.examCode] : codes.filter((c) => c !== i.examCode),
+                      )
                     }
                   />
                   {i.name}
@@ -198,7 +204,11 @@ export default function Scheduling({ user }: { user: User }) {
                 </label>
                 {idx >= 0 && (
                   <>
-                    <button aria-label={'上移' + i.name} disabled={!idx} onClick={() => move(idx, -1)}>
+                    <button
+                      aria-label={'上移' + i.name}
+                      disabled={!idx}
+                      onClick={() => move(idx, -1)}
+                    >
                       <ArrowUp />
                     </button>
                     <button
@@ -243,11 +253,13 @@ export default function Scheduling({ user }: { user: User }) {
                   style={{ width: '100%' }}
                 />
                 <small>实际队列 {r.currentQueueCount} 人</small>
-                {canPublish && queues[r.id] !== undefined && queues[r.id] !== r.currentQueueCount && (
-                  <button className="outline-btn" onClick={() => publish(r.id, r.name)}>
-                    写入{r.name}实际队列
-                  </button>
-                )}
+                {canPublish &&
+                  queues[r.id] !== undefined &&
+                  queues[r.id] !== r.currentQueueCount && (
+                    <button className="outline-btn" onClick={() => publish(r.id, r.name)}>
+                      写入{r.name}实际队列
+                    </button>
+                  )}
               </div>
             ))}
           </div>
@@ -288,7 +300,11 @@ export default function Scheduling({ user }: { user: User }) {
           {!plan ? (
             <section className="panel empty">
               <Route size={36} />
-              {busy || calculating ? '正在计算…' : codes.length ? '等待路线结果' : '请先选择检查项目'}
+              {busy || calculating
+                ? '正在计算…'
+                : codes.length
+                  ? '等待路线结果'
+                  : '请先选择检查项目'}
             </section>
           ) : (
             <>
@@ -307,6 +323,7 @@ export default function Scheduling({ user }: { user: User }) {
                   </div>
                 </div>
               </section>
+              <FloorPlan steps={plan.steps} rooms={rooms} queues={queues} />
               <section className="panel">
                 <div className="linehead">
                   <h2>

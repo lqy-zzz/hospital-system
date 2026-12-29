@@ -1,7 +1,7 @@
-# SmartHIS 统一接口契约 (API Contract v1.1)
+# SmartHIS 统一接口契约 (版本 v1.3)
 
 > 基础前缀：`/api/v1`  
-> 认证方式：`Authorization: Bearer <jwt_token>`（登录、注册、Swagger 与健康检查接口除外）
+> 认证方式：`Authorization: Bearer <jwt_token>`（登录、注册、找回方式、模拟短信、凭码重置密码、Swagger 与健康检查接口除外）
 > 所有接口统一返回：
 ```json
 {
@@ -16,10 +16,18 @@
 ---
 
 ## 1 认证与患者档案 (`付罗清` · `feat/fuluoqing-auth-patient`)
-| Method | Path | 说明 | 权限 |
+| 方法 | 路径 | 说明 | 权限 |
 | :--- | :--- | :--- | :--- |
 | POST | `/api/v1/auth/login` | 登录并返回 JWT + 用户信息 | 公开 |
 | POST | `/api/v1/auth/register` | 患者自助注册 | 公开 |
+| POST | `/api/v1/auth/signup` | 手机号注册患者或提交员工申请 | 公开 |
+| GET | `/api/v1/auth/reset-options` | 返回找回开关 patientSms、注册开关 patientSignupSms 和演示开关 demoData | 公开 |
+| POST | `/api/v1/auth/patient-sms/signup` | 申请患者注册验证码 | 本机演示 |
+| POST | `/api/v1/auth/patient-sms` | 模拟发送患者找回密码验证码 | 本机演示 |
+| POST | `/api/v1/auth/patient-sms/reset` | 通过模拟短信修改患者密码 | 本机演示 |
+| POST | `/api/v1/auth/reset-password` | 使用一次性重置码更换密码 | 公开 |
+| POST | `/api/v1/admin/users/{id}/review` | 审核尚未启用的员工申请 | ADMIN |
+| POST | `/api/v1/admin/users/{id}/reset-code` | 核验身份后为非管理员签发单次重置码 | ADMIN |
 | GET  | `/api/v1/auth/me` | 获取当前登录用户信息 | 已登录 |
 | GET  | `/api/v1/admin/users` | 分页查看用户列表 | ADMIN |
 | POST | `/api/v1/admin/users` | 新增医护/收费/药房账号 | ADMIN |
@@ -29,8 +37,24 @@
 | PUT  | `/api/v1/patients/{id}` | 更新档案与过敏标签 | ADMIN/DOCTOR/本人 |
 | GET  | `/api/v1/patients/{id}/history` | 历次就诊、病历、处方与检查单归档 | ADMIN/DOCTOR/本人 |
 
+### 1.1 账号注册与找回
+
+- 新页面调用 `POST /auth/signup`，请求示例为 `{"phone":"13800000511","realName":"演示医生","role":"DOCTOR","password":"Training8"}`。手机号为 11 位演示登录名，首位 1，第二位 3–9。不发送真实短信。姓名必填，最长 50 个字符。注册和重置密码均要求 8 个字符以上，UTF-8 长度不超过 72 字节。账号冲突返回 409。
+- 注册返回账号信息，不返回令牌。PATIENT 额外必填 6 位字符串 `code`，验证成功后自动创建独立档案，禁止按同号匹配既有病历。DOCTOR、CASHIER、PHARMACIST 的申请初始为 `enabled=false, pendingReview=true`，密码正确但未审核时登录返回 403。ADMIN 不接受自助注册。兼容接口 `/auth/register` 始终只创建患者，必须同时提交 `phone` 和 `code`，手机号形式的 username 必须与 phone 相同。既有账号继续按原用户名登录。
+- 管理员向 `/admin/users/{id}/review` 提交 `{"approve":true,"deptId":1}`。系统只允许对应角色的开放门诊、收费、药房科室。提交 `{"approve":false}` 仅撤销待审申请，允许重新注册。状态冲突返回 409。
+- 管理员核验身份后调用 `/admin/users/{id}/reset-code`，仅面向已启用的非管理员。响应含 `code` 和 `expiresInMinutes`，有效期 15 分钟，重新签发立即覆盖旧码。数据库只保存摘要和失效时间。
+- 用户提交 `POST /auth/reset-password`，必填 `username`、`code` 和新密码 `password`。无效或过期统一返回 400。成功返回 true，原子消费重置码并递增凭据版本，旧令牌下次请求返回 401。
+
+### 1.2 本机患者模拟短信
+
+- 找回方式返回 `{ "patientSms": true }` 时显示患者短信入口。模拟短信只限独立本机演示，关闭时发码及重置接口都返回 403。开关和限制见[本地联调指南](QUICKSTART.md)。
+- 注册发码向 `/auth/patient-sms/signup` 提交 `phone`。已登记的手机号或同名登录账号返回 409。两个患者注册入口均在创建用户和档案前校验手机号和注册验证码，验证码不可用于重置密码。验证码错误或缺失返回 400，错误 5 次作废。模拟短信不可用时，发码与患者注册返回 403。员工申请仍走人工审核。
+- 找回发码向 `/auth/patient-sms` 只传 `phone`。仅对 sys_user.phone 唯一匹配的已启用、非待审患者开放，档案中的联系电话不参与匹配。格式错误、号码不唯一或账号不符合条件均返回 400。
+- 成功返回 `demoCode`（6 位数字字符串）、`expiresInSeconds`（300）和 `resendAfterSeconds`（60）。冷却期重复申请返回 429，data 为剩余秒数。验证码只在服务进程内短期保留，重新发送覆盖上次验证码，重启失效。
+- 重置提交 `phone`、`code`、`password`。校验账号、凭据版本和有效期，密码规则同注册。错误 5 次作废，成功后原验证码、原登录会话和之前发放的管理员重置码失效。响应中的 `username` 用于回填登录框，不自动登录。与管理员重置码互不通用。
+
 ## 2 科室资源与并发挂号 (`熊爽` · `feat/xiongshuang-resource-reg`)
-| Method | Path | 说明 | 权限 |
+| 方法 | 路径 | 说明 | 权限 |
 | :--- | :--- | :--- | :--- |
 | GET  | `/api/v1/departments` | 查询所有科室/检查室及当前排队人数 | 已登录 |
 | POST | `/api/v1/departments` | 新增或编辑科室 | ADMIN |
@@ -41,7 +65,7 @@
 | GET  | `/api/v1/registrations/my` | 我的挂号单列表 | PATIENT |
 
 ## 3 医生工作站 (`熊梽巍` · `feat/xiongzhiwei-doctor-station`)
-| Method | Path | 说明 | 权限 |
+| 方法 | 路径 | 说明 | 权限 |
 | :--- | :--- | :--- | :--- |
 | POST | `/api/v1/doctor/duty-status` | 医生上下班/暂停接诊打卡 | DOCTOR |
 | GET  | `/api/v1/doctor/summary` | 今日完诊数、已付待诊数与开放排班余号 | DOCTOR |
@@ -54,7 +78,7 @@
 | POST | `/api/v1/doctor/registrations/{regId}/finish` | 完成本次接诊 | DOCTOR |
 
 ## 4 收费结算与药房管理 (`龚宇瀚` · `feat/gongyuhan-billing-pharmacy`)
-| Method | Path | 说明 | 权限 |
+| 方法 | 路径 | 说明 | 权限 |
 | :--- | :--- | :--- | :--- |
 | GET  | `/api/v1/billing/pending` | 查询待缴费单据（挂号/处方/检查） | CASHIER/PATIENT/ADMIN |
 | POST | `/api/v1/billing/{billId}/pay` | 完成缴费（事务同步更新业务单为 `PAID`/`SCHEDULED`） | CASHIER/PATIENT/ADMIN |
@@ -66,7 +90,7 @@
 | POST | `/api/v1/scheduling/simulate-queue` | 动态调整各检查室排队人数（答辩现场演示路线重排） | ADMIN/DOCTOR/CASHIER |
 
 ## 5 核心创新引擎 (`李青原` · `feat/lqy-core-engine`)
-| Method | Path | 说明 | 权限 |
+| 方法 | 路径 | 说明 | 权限 |
 | :--- | :--- | :--- | :--- |
 | POST | `/api/v1/audit/prescription` | 前置合理用药审方预检（返回 `PASS`/`WARN`/`BLOCK` + 命中规则明细 + 耗时 `ms`） | DOCTOR/PHARMACIST/ADMIN |
 | POST | `/api/v1/scheduling/optimize` | 多项检查 DAG 智能调度（传入 `examCodes[]` + 可选实时队列覆盖，返回 `naiveOrder`, `optimizedOrder`, `naiveMinutes`, `optimizedMinutes`, `savedMinutes`, 每步步行/等待/原因） | 已登录 |
@@ -74,12 +98,12 @@
 | GET  | `/api/v1/scheduling/exam-items` | 查询检查目录与医学 DAG 依赖边 | 已登录 |
 
 ## 6 运营决策看板与答辩演示 (`张扬` · `feat/zhangyang-analytics-demo`)
-| Method | Path | 说明 | 权限 |
+| 方法 | 路径 | 说明 | 权限 |
 | :--- | :--- | :--- | :--- |
-| GET  | `/api/v1/analytics/overview` | 今日挂号量、营收、审方拦截次数、平均省时分钟数、低库存药品数 | ADMIN/DOCTOR |
+| GET  | `/api/v1/analytics/overview` | 今日挂号量、营收、审方拦截次数、平均省时分钟数、低库存药品数及 demoData 开关 | ADMIN/DOCTOR |
 | GET  | `/api/v1/analytics/dept-congestion` | 各科室实时排队人数、负荷率与当前拥堵等级 | 已登录 |
 | GET  | `/api/v1/analytics/daily-revenue` | 近 7 日按业务类型（挂号/处方/检查）账单趋势 | ADMIN |
-| POST | `/api/v1/demo/reset-rush-hour` | 恢复演示队列、指定排班余量和药品库存，保留业务记录 | ADMIN |
+| POST | `/api/v1/demo/reset-rush-hour` | 恢复演示队列、指定排班余量和药品库存，保留业务记录。团队库关闭该操作，返回 403 | ADMIN |
 
 ## 7 跨模块联调约定
 
@@ -170,10 +194,49 @@ async function saveMyProfile(update: PatientUpdate) {
 | `queue`、`waitMinutes`、`hourlyLoadPercent`、`level` | 科室当前人数、人数乘平均服务分钟数、等待分钟数乘 100 除以 60 向下取整、当前负荷等级。满 60 分钟为 HIGH，满 30 分钟为 MEDIUM，其余为 LOW |
 | `day`、`bizType`、`amount` | 管理员查看最近七个自然日按支付日期和 REG、RX、EXAM 分组的实收。前端按日期和类别补零 |
 
-**后续字段约定**　旧版响应不含预警数和累计省时。共享 `Overview` 兼容看板分支拟新增的可选字段 `warned`、`totalSavedMinutes`、`generatedAt`（本地 ISO 日期时间）。预警数按当日正式处方最终状态 `WARN` 计数，累计省时与平均值取同一检查单集合求和。暂缺字段显示「暂无数据」。分时挂号量可按挂号创建时间分桶，不能当成历史队列长度。当前科室表只保存即时快照，分时队列应使用真实采样并标注采样窗口。样本不足时不提供预测，新增存储需组长统一评审。
+**扩展统计字段**　旧版响应不含预警数和累计省时。共享 `Overview` 兼容以下可选字段 `warned`、`totalSavedMinutes`、`generatedAt`（本地 ISO 日期时间）。预警数按当日正式处方最终状态 `WARN` 计数，累计省时与平均值取同一检查单集合求和。暂缺字段显示「暂无数据」。分时挂号量可按挂号创建时间分桶，不能当成历史队列长度。当前科室表只保存即时快照，分时队列应使用真实采样并标注采样窗口。样本不足时不提供预测，新增存储需组长统一评审。
 
 **拥堵预测兼容**　对 `GET /analytics/dept-congestion` 的数组调用 `rows.map(normalizeCongestion)`。旧响应保留即时数据并返回空样本和空预测。扩展响应的 `recentSamples` 每点包含 `sampledAt` 和 `queue`，如提供 `sampleCount` 须与数组长度一致。仅当服务端 `forecastAvailable=true`、至少 3 点且 `sampleWindowSeconds ≥ 20`、`forecast` 依次含第 1、2 小时的有效人数与等待分钟数时展示预测。当前和预测负荷率均向下取整。服务端应按科室和时间间隔采样，避免多个窗口轮询挤掉历史。
 
 管理员重置只恢复种子队列、3 号排班余量和布洛芬库存，保留业务记录。不会重设过敏标签或排班日期。连续演示按前后增量核账。
 
 [联调验收记录与复测方式](verification/INTEGRATION.md)
+
+## 8 患者全景与临床工作区
+
+以下接口均以 `/api/v1` 为前缀，使用现有令牌和统一响应结构。本人权限由服务端根据患者档案的 `user_id` 判定。收费员只能检索和建档，药师没有临床档案读取权限。
+
+| 方法 | 路径 | 角色 | 数据与约束 |
+| --- | --- | --- | --- |
+| GET | `/patients/{id}/vitals` | 管理员、医生、本人 | 体征数组，按录入时间、编号倒序，空数组表示未测 |
+| POST | `/patients/{id}/vitals` | 管理员、医生 | 新增一组体征，服务端记录操作人、时间和异常标记 |
+| PUT | `/patients/{id}/vitals/{vitalId}` | 管理员 | 全量更正误录的实训数据，保留时间并重算标记，记录更正人 |
+| DELETE | `/patients/{id}/vitals/{vitalId}` | 管理员 | 删除误录的实训数据并返回编号，必须同时匹配患者与体征编号 |
+| GET | `/patients/{id}/medications` | 管理员、医生、本人 | 有效处方明细，含 prescriptionId、drugName、qty、dosageUsage，排除取消与阻断 |
+| GET | `/patients/{id}/bills` | 管理员、本人 | billNo、bizType、amount、status、createdAt，保留退款，排除退号作废单 |
+| GET | `/doctor/completed` | 医生 | 当天本人已完诊记录，含 id、patientId、patientName、queueNumber、consultEnd、deptId |
+| POST | `/doctor/registrations/{id}/priority` | 医生 | 医生确认后提交 `{"priority":"PRIORITY"}`，仅本人当日已付候诊挂号可改，冲突返回 409 |
+| POST | `/ai/triage` | 管理员、医生 | 只生成分诊建议，返回 department、priority、risks、summary、source |
+| POST | `/ai/soap-draft` | 管理员、医生 | 只生成病历草稿，返回 s、o、a、p、risks、source |
+
+### 8.1 体征输入与返回
+
+```json
+{"regId":null,"temperature":37.5,"systolicBp":121,"diastolicBp":78,"heartRate":91,"spo2":97,"respiratoryRate":18}
+```
+
+除可空的挂号编号外均必填。体温为 25–50 ℃，最多一位小数。收缩压 1–350、舒张压 1–250（毫米汞柱）、心率 1–300、血氧 0–100、呼吸频率 1–100 均用整数。提供挂号编号时须属于该患者且未退号。输入无效返回 400，档案不存在返回 404，越权返回 403，误改其他患者记录返回 409。
+
+响应保留上述字段，另含 id、patientId、recordedBy、recordedAt、abnormalFlag 和 alerts。例中标记为 1，提示为 `["体温↑"]`。实训规则按体温 ≥37.5、收缩压 ≥140 或 <90、舒张压 ≥90 或 <60、心率 >100 或 <60、血氧 <95 逐项标出方向。呼吸频率只校验输入范围。无命中返回 0 和空数组。
+
+### 8.2 分诊与病历草稿
+
+```json
+{"symptoms":"咳嗽两天，伴发热","age":28,"vitals":{"temperature":37.8,"spo2":97},"allergyTags":"青霉素"}
+```
+
+两个接口共用输入。主诉 symptoms 为 1–500 个字符且不能全为空白，年龄可选 0–130 岁，vitals 可仅含部分体征，过敏标签最多 255 字符。优先级从高到低为 URGENT（紧急）、PRIORITY（优先）、NORMAL（常规）。挂号默认 NORMAL，队列字段为 triagePriority。优先级用于显示与筛选，保留原有排班内队列号。医生结合接诊情况确认，建议本身不会叫号或改库。
+
+草稿的 s、o、a、p 依次为患者自述、客观体征、待评估事项与计划。诊断由医生填写，复核后才调用原病历保存接口。规则和模板仅供实训，不能用于实际诊断。缺少配置或模型超时会使用本地规则。外部模型只补充待核对的追问，不参与优先级、审方或处方决策。模型配置见[启动指南](QUICKSTART.md)。
+
+医生在全景页只能根据挂号及医嘱查看相关费用，不调用结算账单或营收接口。每次更换档案重新装载，抽屉最小化保留当前页面内草稿，关闭、切换患者或离页即丢弃未保存内容。

@@ -15,7 +15,24 @@ public interface AuthService {
             @NotBlank String realName,
             String phone,
             String role,
-            Long deptId) {}
+            Long deptId,
+            String code) {}
+
+    record Signup(
+            @NotBlank @Pattern(regexp = "1[3-9][0-9]{9}") String phone,
+            @NotBlank @Size(max = 50) String realName,
+            @NotBlank String role,
+            @NotBlank @Size(min = 8, max = 72) String password,
+            String code) {}
+
+    record Review(@NotNull Boolean approve, Long deptId) {}
+
+    record Reset(
+            @NotBlank @Size(max = 50) String username,
+            @NotBlank @Size(max = 64) String code,
+            @NotBlank @Size(min = 8, max = 72) String password) {}
+
+    record ResetCode(String code, int expiresInMinutes) {}
 
     record Login(String token, SysUser user, Long patientId) {}
 
@@ -26,6 +43,14 @@ public interface AuthService {
     SysUser me();
 
     SysUser register(Account input);
+
+    SysUser signup(Signup input);
+
+    void review(long id, Review input);
+
+    ResetCode issueReset(long id);
+
+    void reset(Reset input);
 
     SysUser add(Account input);
 

@@ -1,0 +1,76 @@
+.dept-choices,
+.dept-services ul {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+}
+.dept-choices button {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  gap: 12px;
+  text-align: left;
+}
+.dept-choices button:hover,
+.dept-choices button[aria-pressed='true'] {
+  color: inherit;
+  background: var(--soft);
+  border-color: var(--main);
+}
+.dept-choices button[aria-pressed='true'] {
+  box-shadow: inset 3px 0 var(--main);
+}
+.dept-action {
+  color: var(--main);
+  white-space: nowrap;
+}
+.dept-info {
+  flex: 1 1 210px;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 10px;
+  align-items: baseline;
+}
+.dept-info strong {
+  font-size: 15px;
+}
+.dept-info .hint {
+  grid-column: 1 / -1;
+}
+.dept-queue {
+  font-size: 13px;
+  white-space: nowrap;
+  color: var(--sub);
+}
+.dept-queue b {
+  font-size: 15px;
+}
+.dept-services {
+  margin-top: 18px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.dept-services summary {
+  font-weight: 600;
+}
+.dept-services summary span {
+  margin-left: 10px;
+  color: var(--teal);
+  font-size: 13px;
+}
+.dept-services p {
+  margin: 5px 0 12px;
+}
+.dept-services ul {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(245px, 30%)), 1fr));
+  gap: 1px;
+  background: white;
+  border: 1px solid var(--line);
+}
+.dept-services li {
+  padding: 10px 14px;
+  background: #fafafa;
+}

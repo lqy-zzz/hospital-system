@@ -98,106 +98,6 @@ button:not(:disabled):hover {
 .brand span:last-child {
   color: var(--main);
 }
-.login {
-  display: grid;
-  grid-template-columns: 53% 1fr;
-  min-height: 100dvh;
-  background: white;
-}
-.cover {
-  position: relative;
-  overflow: hidden;
-  isolation: isolate;
-  background: linear-gradient(165deg, #f0faff 0%, #d5efff 46%, #b8e4fb 100%);
-}
-.cover .brand {
-  position: absolute;
-  top: 6%;
-  left: 10%;
-}
-.intro {
-  position: absolute;
-  left: 10%;
-  top: 21%;
-}
-.intro h1 {
-  font-size: clamp(38px, 3.6vw, 64px);
-  font-weight: 750;
-  letter-spacing: 0.035em;
-  line-height: 1.35;
-  color: #11385c;
-}
-.intro p {
-  color: #4c7190;
-  font-size: clamp(16px, 1.32vw, 23px);
-  margin-top: 16px;
-  letter-spacing: 0.03em;
-}
-.hospital {
-  position: absolute;
-  bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  height: 62%;
-  min-width: 100%;
-  z-index: -1;
-}
-.gate {
-  display: grid;
-  place-items: center;
-  padding: 50px 8%;
-}
-.gate form {
-  width: min(100%, 422px);
-  min-width: 0;
-}
-.gate h2 {
-  font-size: 32px;
-  font-weight: 700;
-  line-height: 1.4;
-}
-.gate .muted {
-  margin-top: 10px;
-  font-size: 14px;
-}
-.accounts {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 9px;
-  margin: 30px 0;
-}
-.accounts button {
-  position: relative;
-  color: #526882;
-  border: 1px solid var(--line);
-  flex-direction: column;
-  border-radius: 10px;
-  font-size: 14px;
-  height: 84px;
-}
-.accounts button[aria-pressed='true'],
-.accounts button:hover {
-  background: #f0f9ff;
-  border-color: #38a8e4;
-  color: #0376b3;
-  font-weight: 600;
-}
-.accounts button[aria-pressed='true']:after {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--main);
-  position: absolute;
-  right: 7px;
-  top: 7px;
-}
-.gate label {
-  display: block;
-  font-weight: 600;
-  margin-top: 21px;
-  font-size: 14px;
-}
 .field,
 .control {
   border: 1px solid #d7e1ea;
@@ -231,12 +131,6 @@ button:not(:disabled):hover {
   outline: 0;
   font-size: 16px;
 }
-.enter {
-  margin-top: 31px;
-  height: 50px;
-  font-size: 16px;
-  gap: 14px;
-}
 .footnote {
   display: flex;
   align-items: center;
@@ -244,97 +138,6 @@ button:not(:disabled):hover {
   gap: 6px;
   font-size: 13px;
   margin-top: 22px;
-}
-.small-brand,
-.nav-open,
-.backdrop {
-  display: none;
-}
-aside {
-  position: fixed;
-  inset: 0 auto 0 0;
-  width: 220px;
-  border-right: 1px solid var(--line);
-  background: white;
-  padding: 0 16px 20px;
-  display: flex;
-  flex-direction: column;
-  overflow: auto;
-  z-index: 3;
-}
-aside .brand {
-  padding: 23px 10px 10px;
-  font-size: 23px;
-}
-aside .brand span:first-child {
-  width: 34px;
-  height: 34px;
-}
-nav h3 {
-  font-size: 12px;
-  margin: 30px 14px 10px;
-  color: #74859b;
-}
-nav button {
-  width: 100%;
-  justify-content: flex-start;
-  padding: 12px 15px;
-  border-radius: 8px;
-  gap: 13px;
-  color: #4c6179;
-  margin-bottom: 3px;
-}
-nav button[aria-current],
-nav button:hover {
-  background: var(--soft);
-  color: #0079b9;
-  font-weight: 600;
-}
-.workspace {
-  margin-left: 220px;
-}
-header {
-  height: 72px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  background: white;
-  border-bottom: 1px solid var(--line);
-  padding: 0 3%;
-  font-size: 14px;
-  color: var(--sub);
-}
-header b {
-  color: #203951;
-}
-.breadcrumb,
-.date {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.date {
-  font-size: 13px;
-  margin-left: auto;
-  border-right: 1px solid var(--line);
-  padding: 4px 21px 4px 0;
-  margin-right: 7px;
-}
-.avatar {
-  background: #dff3ff;
-  color: #0369a1;
-  font-weight: 600;
-  display: grid;
-  place-items: center;
-  height: 38px;
-  width: 38px;
-  border-radius: 50%;
-}
-.who small {
-  display: block;
-}
-header button {
-  padding: 8px;
 }
 .content {
   max-width: 1350px;
@@ -635,13 +438,6 @@ li:first-child .dot {
   .panel {
     padding: 20px;
   }
-  aside {
-    width: 190px;
-    padding-inline: 11px;
-  }
-  .workspace {
-    margin-left: 190px;
-  }
   .columns {
     gap: 15px;
   }
@@ -649,76 +445,15 @@ li:first-child .dot {
     padding: 0 0 0 16px;
   }
 }
-@media (max-width: 1000px) {
-  .workspace {
-    margin-left: 0;
-  }
-  aside {
-    display: none;
-  }
-  aside.open {
-    display: flex;
-  }
-  .backdrop {
-    display: block;
-    position: fixed;
-    inset: 0;
-    background: #16324b45;
-    z-index: 2;
-  }
-  .nav-open {
-    display: flex;
-  }
-  .login {
-    grid-template-columns: 45% 55%;
-  }
-  .hospital {
-    height: auto;
-    width: 112%;
-  }
-}
 @media (max-width: 800px) {
   .columns {
     grid-template-columns: minmax(0, 1fr);
   }
-  .cover,
-  .date {
-    display: none;
-  }
-  .small-brand {
-    display: block;
-    margin-bottom: 36px;
-  }
-  .login {
-    display: block;
-  }
-  .gate {
-    min-height: 100dvh;
-    padding: 40px 6%;
-    grid-template-columns: 100%;
-  }
-  .avatar {
-    margin-left: auto;
-  }
   .content {
     padding: 22px 4%;
   }
-  header {
-    gap: 7px;
-    height: 62px;
-  }
-  .breadcrumb {
-    gap: 4px;
-  }
   .pagehead h1 {
     font-size: 23px;
-  }
-  .accounts {
-    gap: 6px;
-  }
-  .accounts button {
-    font-size: 13px;
-    height: 73px;
   }
   .footnote {
     font-size: 12px;
@@ -757,15 +492,6 @@ li:first-child .dot {
   }
   .exam button {
     padding: 4px;
-  }
-  .gate .muted {
-    font-size: 13px;
-  }
-  .who small {
-    display: none;
-  }
-  .who {
-    font-size: 12px;
   }
   .med input {
     width: 53px;

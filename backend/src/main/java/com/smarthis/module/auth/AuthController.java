@@ -2,6 +2,7 @@ package com.smarthis.module.auth;
 
 import com.smarthis.common.*;
 
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -12,7 +13,10 @@ import org.springframework.web.bind.annotation.*;
 public class AuthController {
     private final AuthService service;
 
-    public AuthController(AuthService service) {
+    private final PatientSmsAccess smsAccess;
+
+    public AuthController(AuthService service, PatientSmsAccess smsAccess) {
+        this.smsAccess = smsAccess;
         this.service = service;
     }
 
@@ -27,8 +31,40 @@ public class AuthController {
     }
 
     @PostMapping("/auth/register")
-    public Result<?> register(@Valid @RequestBody AuthService.Account input) {
+    public Result<?> register(
+            HttpServletRequest request, @Valid @RequestBody AuthService.Account input) {
+        requireSignupSms(request);
         return Result.ok(service.register(input));
+    }
+
+    @PostMapping("/auth/signup")
+    public Result<?> signup(
+            HttpServletRequest request, @Valid @RequestBody AuthService.Signup input) {
+        if ("PATIENT".equals(input.role())) requireSignupSms(request);
+        return Result.ok(service.signup(input));
+    }
+
+    private void requireSignupSms(HttpServletRequest request) {
+        BusinessException.require(smsAccess.available(request), 403, "本机模拟短信未开启，暂时无法注册患者账号");
+    }
+
+    @PostMapping("/auth/reset-password")
+    public Result<?> reset(@Valid @RequestBody AuthService.Reset input) {
+        service.reset(input);
+        return Result.ok(true);
+    }
+
+    @PostMapping("/admin/users/{id}/review")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Result<?> review(@PathVariable long id, @Valid @RequestBody AuthService.Review input) {
+        service.review(id, input);
+        return Result.ok(true);
+    }
+
+    @PostMapping("/admin/users/{id}/reset-code")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Result<?> resetCode(@PathVariable long id) {
+        return Result.ok(service.issueReset(id));
     }
 
     @GetMapping("/auth/me")
