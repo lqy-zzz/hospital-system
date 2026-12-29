@@ -340,6 +340,55 @@ class AccountAccessTest extends IntegrationTest {
         assertThat(session.path("user").path("deptId").asLong()).isEqualTo(dept);
     }
 
+    @Test
+    void onlyAdminsCanManageClinicsAndRunRosters() throws Exception {
+        var admin = login("admin");
+        var doctor = login("dr_zhang");
+        String path = "/admin/roster";
+        request(admin, "/doctor/roster", null, 403);
+        var duties = request(doctor, "/doctor/roster", null, 200);
+        assertThat(duties.size()).isGreaterThanOrEqualTo(5);
+        for (var duty : duties) assertThat(duty.path("clinic").asString()).isEqualTo("呼吸内科");
+        request(doctor, path, null, 403);
+        request(login("patient1"), path, "{}", 403);
+        assertThat(request(admin, path, null, 200).size()).isGreaterThanOrEqualTo(2);
+        var created = request(admin, "/departments", """
+                {"deptType":"OUTPATIENT","name":"联测骨科"}
+                """, 200);
+        String id = created.path("id").asString();
+        String body = """
+                {"id":%s,"deptType":"OUTPATIENT","name":"联测骨科新址","floorNo":5,"enabled":false}
+                """.formatted(id);
+        request(doctor, "/departments", body, 403);
+        request(admin, "/departments", body.replace("OUTPATIENT", "EXAM"), 400);
+        request(admin, "/departments", body.replace("联测骨科新址", "全科门诊"), 409);
+        request(admin, "/departments", body.replace(":5,", ":0,"), 400);
+        var edited = request(admin, "/departments", body, 200);
+        assertThat(edited.path("name").asString()).isEqualTo("联测骨科新址");
+        assertThat(edited.path("floorNo").asInt()).isEqualTo(5);
+        assertThat(edited.path("enabled").asBoolean()).isFalse();
+        var applicant = request(null, "/auth/signup", signup("13800000753", "DOCTOR"), 200);
+        String review = "/admin/users/" + applicant.path("id").asLong() + "/review";
+        String approval = "{\"approve\":true,\"deptId\":" + id + "}";
+        request(admin, review, approval, 400);
+        request(admin, "/departments", body.replace("false", "true"), 200);
+        request(admin, review, approval, 200);
+        var slots = request(admin, "/schedules?deptId=" + id, null, 200);
+        assertThat(slots.size()).isOne();
+        long slot = slots.get(0).path("id").asLong();
+        request(admin, "/departments", body, 200);
+        assertThat(request(admin, "/schedules?deptId=" + id, null, 200).size()).isZero();
+        request(admin, "/admin/roster", "{}", 200);
+        request(admin, "/departments", body.replace("false","true"), 200);
+        assertThat(request(admin, "/schedules?deptId=" + id, null, 200).get(0).path("id").asLong())
+                .isEqualTo(slot);
+        db.sql("""
+                insert into registration(reg_no,patient_id,schedule_id,dept_id,doctor_id,queue_number,reg_fee)
+                values ('roster-test',1,?,?,?,1,15.00)
+                """).params(slot, Long.parseLong(id), applicant.path("id").asLong()).update();
+        request(admin, "/departments", body, 409);
+    }
+
     private JsonNode loginFromSignup(String application) throws Exception {
         var input = json.readTree(application);
         String body = credentials(input.path("phone").asString(), input.path("password").asString());
@@ -399,18 +448,13 @@ class AccountAccessTest extends IntegrationTest {
         String confirm = "{\"username\":\"" + phone + "\"}";
         request(admin, path + "/delete", confirm, 409);
         request(admin, path + "/review", "{\"approve\":true,\"deptId\":1}", 200);
-        db.sql(
-                        "insert into doctor_schedule(doctor_id,dept_id,work_date,time_slot) values"
-                            + " (?,1,current_date,'AM')")
-                .param(id)
-                .update();
+        var query = "select status from doctor_schedule where doctor_id=?";
+        assertThat(db.sql(query).param(id).query(String.class).list())
+                .hasSize(5).containsOnly("OPEN");
         request(admin, path + "/delete", confirm, 200);
-        assertThat(
-                        db.sql("select status from doctor_schedule where doctor_id=?")
-                                .param(id)
-                                .query(String.class)
-                                .single())
-                .isEqualTo("CLOSED");
+        request(admin, "/admin/roster", "{}", 200);
+        assertThat(db.sql(query).param(id).query(String.class).list())
+                .hasSize(5).containsOnly("CLOSED");
         request(null, "/auth/login", credentials(phone, "Example123"), 401);
     }
 

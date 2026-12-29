@@ -314,9 +314,12 @@ export default function AnalyticsPage({ user }: { user: User }) {
           </div>
           {congestion.length > 0 ? (
             <>
-              <CongestionChart data={congestion} />
+              <div className="max-h-96 overflow-y-auto">
+                <CongestionChart data={congestion} />
+              </div>
               <div
                 className="ana-heatmap"
+                style={{ "--units": congestion.length } as React.CSSProperties}
                 role="img"
                 aria-label="各科室当前、未来一小时和两小时负荷热力图"
               >

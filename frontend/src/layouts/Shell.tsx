@@ -160,8 +160,11 @@ export default function Shell({ user, logout }: { user: User; logout: () => void
       const request = ++revision
       get<typeof clinics>('/departments')
         .then((rows) => {
-          if (request === revision)
-            setClinics(rows.filter((r) => r.enabled && r.deptType === 'OUTPATIENT'))
+          if (request === revision) {
+            const active = rows.filter((r) => r.enabled && r.deptType === 'OUTPATIENT')
+            setClinics(active)
+            change(id => active.some(c => c.id === id) ? id : 0)
+          }
         })
         .catch(() => {
           if (request === revision) setClinics([])

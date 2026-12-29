@@ -62,18 +62,21 @@
 | :--- | :--- | :--- | :--- |
 | GET  | `/api/v1/departments` | 查询所有科室/检查室及当前排队人数 | 已登录 |
 | POST | `/api/v1/departments` | 新增或编辑科室 | ADMIN |
+| GET | `/api/v1/admin/roster` | 各科已启用且已通过审核的医生数，返回 deptId、doctors，未出现的科室为 0 | ADMIN |
+| POST | `/api/v1/admin/roster` | 补齐含今天在内 7 天的排班，返回新建班次数，重复执行不重排已有号源 | ADMIN |
 | GET  | `/api/v1/schedules` | 按日期/科室查询医生排班与剩余号源 | 已登录 |
 | POST | `/api/v1/schedules` | 创建医生排班（含总号源与挂号费） | ADMIN |
 | POST | `/api/v1/registrations` | **并发安全挂号**（乐观锁扣 `remain_quota` + 自动生成待缴费挂号账单） | PATIENT/CASHIER/ADMIN |
 | POST | `/api/v1/registrations/{id}/cancel` | 退号并回滚号源 | PATIENT/CASHIER/ADMIN |
 | GET  | `/api/v1/registrations/my` | 我的挂号单列表 | PATIENT |
 
-新建门诊调用 `POST /api/v1/departments`，例如 `{"deptType":"OUTPATIENT","name":"儿科门诊","building":"门诊楼","floorNo":2,"zoneIndex":1,"avgServiceMinutes":10}`。新门诊省略编码时由服务端生成，同名返回 409。楼层 1–99，分区 1–10，平均接诊时长 1–1440 分钟。
+新建门诊调用 `POST /api/v1/departments`，例如 `{"deptType":"OUTPATIENT","name":"运动医学门诊","building":"门诊楼","floorNo":2,"zoneIndex":1,"avgServiceMinutes":10}`。新门诊省略编码时由服务端生成，同名返回 409。楼层 1–99，分区 1–10，平均接诊时长 1–1440 分钟。编辑时附带 id，省略 code 沿用原值，禁止修改编码、类型。传 enabled 停用或恢复，候诊或接诊中停用返回 409。医生审核、启用门诊及每日零点按[智能排班规则](QUICKSTART.md#门诊管理与智能排班)自动补班。
 
 ## 3 医生工作站 (`熊梽巍` · `feat/xiongzhiwei-doctor-station`)
 | 方法 | 路径 | 说明 | 权限 |
 | :--- | :--- | :--- | :--- |
 | POST | `/api/v1/doctor/duty-status` | 医生上下班/暂停接诊打卡 | DOCTOR |
+| GET  | `/api/v1/doctor/roster` | 本人今天起 7 日内有效班次，按日期时段排序，返回 date、shift、clinic、remaining、total | DOCTOR |
 | GET  | `/api/v1/doctor/summary` | 今日完诊数、已付待诊数与开放排班余号 | DOCTOR |
 | GET  | `/api/v1/doctor/queue` | 当前待接诊患者队列 | DOCTOR |
 | GET  | `/api/v1/doctor/current-consultation` | 恢复本人未结束的接诊和已保存病历，无接诊时 data 为 null | DOCTOR |

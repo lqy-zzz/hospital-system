@@ -55,7 +55,7 @@ public class AssistantController {
                 i.vitals() != null && !i.vitals().alerts().isEmpty()
                         || i.symptoms().matches("(?s).*(高热|心悸|心慌).*");
         String department =
-                urgent ? "急诊科" : i.symptoms().matches("(?s).*(心悸|心慌|血压).*") ? "心内科门诊" : "呼吸与全科门诊";
+                urgent ? "急诊科" : i.symptoms().matches("(?s).*(心悸|心慌|血压).*") ? "心血管内科" : "全科门诊";
         if (urgent) risks.addFirst("请立即联系现场急诊人员评估");
         var text = writer.write(i.symptoms());
         return Result.ok(

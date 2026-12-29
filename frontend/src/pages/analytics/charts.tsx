@@ -128,6 +128,7 @@ export function CongestionChart({ data }: { data: Congestion[] }) {
     <div
       ref={ref}
       className="ana-chart ana-chart-congestion"
+      style={{ minHeight: 72 + ordered.length * (hasForecast ? 42 : 28) }}
       role="img"
       aria-label={
         hasForecast
