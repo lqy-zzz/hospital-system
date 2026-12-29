@@ -64,12 +64,13 @@ export default function Pharmacy() {
           safetyStock: Number(values.get('safetyStock')),
           maxSingleDose: Number(values.get('maxSingleDose')),
         }
-    if (await write('/pharmacy/drugs', input, drug ? drug.name + ' 已补货' : '药品已新增')) form.reset()
+    if (await write('/pharmacy/drugs', input, drug ? drug.name + ' 已补货' : '药品已新增'))
+      form.reset()
   }
   return (
     <>
       <div className="pagehead">
-        <h1>药房管理</h1>
+        <h1>西药房发药</h1>
         <button
           className="outline-btn"
           disabled={busy}
@@ -80,6 +81,17 @@ export default function Pharmacy() {
         >
           刷新药房
         </button>
+      </div>
+      <div className="metrics compact">
+        <div>
+          待发处方<strong>{pending.length}</strong>张
+        </div>
+        <div>
+          在库药品<strong>{drugs.length}</strong>种
+        </div>
+        <div>
+          低库存<strong>{drugs.filter((d) => d.lowStock).length}</strong>种
+        </div>
       </div>
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
@@ -102,7 +114,11 @@ export default function Pharmacy() {
               className="outline-btn"
               onClick={() => {
                 if (window.confirm('已复核 ' + rx.rxNo + ' 的全部明细，确认发药？'))
-                  void write('/pharmacy/prescriptions/' + rx.id + '/dispense', {}, rx.rxNo + ' 已发药')
+                  void write(
+                    '/pharmacy/prescriptions/' + rx.id + '/dispense',
+                    {},
+                    rx.rxNo + ' 已发药',
+                  )
               }}
             >
               确认发药
@@ -112,28 +128,53 @@ export default function Pharmacy() {
       </section>
       <section className="panel mt-5 space-y-3">
         <h2>药品库存</h2>
-        {drugs.map((drug) => (
-          <form
-            className="flex flex-wrap gap-3 items-center border-t py-3"
-            key={drug.id}
-            onSubmit={(e) => supply(e, drug)}
-          >
-            <b>{drug.name}</b>
-            <span>{drug.spec}</span>
-            <span>
-              库存 {drug.stockQty} {drug.unit}
-            </span>
-            <span>安全线 {drug.safetyStock}</span>
-            {drug.lowStock && <strong className="text-amber-700">低库存</strong>}
-            <label className="field">
-              补货数量{' '}
-              <input className="w-20" type="number" name="stockQty" min="1" step="1" required />
-            </label>
-            <button className="outline-btn" disabled={busy}>
-              补货
-            </button>
-          </form>
-        ))}
+        <div className="scroll-table">
+          <table className="clinical-table">
+            <thead>
+              <tr>
+                {['药品名称', '规格', '库存', '安全线', '状态', '补货数量'].map((name) => (
+                  <th key={name}>{name}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {drugs.map((drug) => (
+                <tr key={drug.id}>
+                  <td>
+                    <b>{drug.name}</b>
+                  </td>
+                  <td>{drug.spec}</td>
+                  <td>
+                    {drug.stockQty} {drug.unit}
+                  </td>
+                  <td>{drug.safetyStock}</td>
+                  <td>
+                    <span className={'badge ' + (drug.lowStock ? 'amber' : 'NORMAL')}>
+                      {drug.lowStock ? '低库存' : '充足'}
+                    </span>
+                  </td>
+                  <td>
+                    <form className="actions" onSubmit={(e) => supply(e, drug)}>
+                      <input
+                        className="entry"
+                        style={{ width: 92 }}
+                        type="number"
+                        aria-label={drug.name + '补货数量'}
+                        name="stockQty"
+                        min="1"
+                        step="1"
+                        required
+                      />
+                      <button className="outline-btn" disabled={busy}>
+                        补货
+                      </button>
+                    </form>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </section>
       <details className="panel mt-5">
         <summary>新增药品</summary>

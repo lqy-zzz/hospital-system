@@ -12,7 +12,7 @@ import {
 } from 'lucide-react'
 import { get, post, type Audit, type Drug, type Item, type Patient, type User } from '../../api'
 
-const cases: [string, number, Item[]][] = [
+export const cases: [string, number, Item[]][] = [
   ['过敏阻断', 1, [{ drugId: 1, qty: 1 }]],
   [
     '配伍禁忌',
@@ -118,7 +118,7 @@ export default function AuditPage({ user }: { user: User }) {
             </h2>
             {pharmacist ? (
               <label className="block mt-4">
-                患者档案 ID
+                患者档案编号
                 <input
                   type="number"
                   className="control ml-3"
@@ -235,7 +235,7 @@ export default function AuditPage({ user }: { user: User }) {
           <section className="panel" aria-live="polite">
             <h2>
               <ClipboardList />
-              审方结果{result && <span className="hint ml-auto">耗时 {result.elapsedMs} ms</span>}
+              审方结果{result && <span className="hint ml-auto">耗时 {result.elapsedMs} 毫秒</span>}
             </h2>
             {!result ? (
               <div className="empty">

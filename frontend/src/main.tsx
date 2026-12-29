@@ -5,6 +5,7 @@ import Login from './pages/login/Login'
 import Shell from './layouts/Shell'
 import { Brand } from './layouts/Brand'
 import './style.css'
+import './clinical.css'
 
 function App() {
   const [user, setUser] = useState<User | null>(null)

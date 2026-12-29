@@ -1,6 +1,6 @@
 -- ============================================================================
 -- 医院系统 SmartHIS 核心数据库结构 (MySQL 8.4 / 8.0, 兼容 H2 MySQL Mode)
--- 权威版本：v1.0 (2026-12-27) — 仅组长李青原可修改，其余成员只读引用
+-- 权威版本：v1.2 (2026-12-27) — 仅组长李青原可修改，其余成员只读引用
 -- 字符集：utf8mb4 / utf8mb4_0900_ai_ci
 -- ============================================================================
 
@@ -105,6 +105,7 @@ CREATE TABLE registration (
     queue_number    INT           NOT NULL COMMENT '就诊队列序号',
     reg_fee         DECIMAL(10,2) NOT NULL,
     status          VARCHAR(20)   NOT NULL DEFAULT 'WAITING',
+    triage_priority VARCHAR(16) NOT NULL DEFAULT 'NORMAL',
     checked_in_at   DATETIME               COMMENT '取号/签到时间',
     consult_start   DATETIME               COMMENT '开始接诊时间',
     consult_end     DATETIME               COMMENT '结束接诊时间',
@@ -301,5 +302,22 @@ CREATE TABLE billing_record (
     INDEX idx_bill_patient (patient_id),
     INDEX idx_bill_biz (biz_type, biz_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='收费结算记录表';
+
+DROP TABLE IF EXISTS patient_vital;
+CREATE TABLE patient_vital (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    patient_id BIGINT NOT NULL,
+    reg_id BIGINT,
+    temperature DECIMAL(4,1) NOT NULL,
+    systolic_bp INT NOT NULL,
+    diastolic_bp INT NOT NULL,
+    heart_rate INT NOT NULL,
+    spo2 INT NOT NULL,
+    respiratory_rate INT NOT NULL,
+    abnormal_flag TINYINT NOT NULL,
+    recorded_by BIGINT NOT NULL,
+    recorded_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_vital_patient_time (patient_id, recorded_at, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='门诊生命体征';
 
 SET FOREIGN_KEY_CHECKS = 1;

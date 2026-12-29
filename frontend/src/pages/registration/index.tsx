@@ -110,7 +110,7 @@ function messageOf(e: unknown) {
   return e instanceof Error ? e.message : '操作失败，请稍后重试'
 }
 
-export default function RegistrationPage({ user }: { user: User }) {
+export default function RegistrationPage({ user, clinic = 0 }: { user: User; clinic?: number }) {
   const isPatient = user.role === 'PATIENT'
   const isAdmin = user.role === 'ADMIN'
   const initialDate = localToday()
@@ -125,7 +125,7 @@ export default function RegistrationPage({ user }: { user: User }) {
   const [issued, setIssued] = useState<Reg[]>([])
   const [receipt, setReceipt] = useState<{ reg: Reg; slot: Slot }>()
   const [date, setDate] = useState(initialDate)
-  const [deptId, setDeptId] = useState<number | null>(null)
+  const [deptId, setDeptId] = useState<number | null>(clinic || null)
 
   const [staff, setStaff] = useState<StaffUser[]>([])
   const [doctorNames, setDoctorNames] = useState<Record<number, string>>({})
@@ -152,9 +152,7 @@ export default function RegistrationPage({ user }: { user: User }) {
   const outpatientDepts = departments.filter((d) => d.enabled && d.deptType === 'OUTPATIENT')
   const doctorOptions = staff.filter(
     (s) =>
-      s.role === 'DOCTOR' &&
-      s.enabled &&
-      (!form.deptId || String(s.deptId ?? '') === form.deptId),
+      s.role === 'DOCTOR' && s.enabled && (!form.deptId || String(s.deptId ?? '') === form.deptId),
   )
 
   async function loadSchedules(nextDate = date, nextDept = deptId) {
@@ -309,9 +307,15 @@ export default function RegistrationPage({ user }: { user: User }) {
 
   async function book(slot: Slot) {
     if (!patient) {
-      setError(isPatient ? '尚未核对到本人患者档案，不能挂号。' : '请先检索并选定就诊患者档案，不能使用账号 ID 代挂。')
+      setError(
+        isPatient
+          ? '尚未核对到本人患者档案，不能挂号。'
+          : '请先检索并选定就诊患者档案，不能使用账号编号代挂。',
+      )
       return
     }
+    if (!window.confirm('确认给' + patient.name + '办理挂号，挂号费 ' + money(slot.regFee) + '？'))
+      return
     setBusy(true)
     setError('')
     setNotice('')
@@ -413,8 +417,8 @@ export default function RegistrationPage({ user }: { user: User }) {
     <>
       <div className="pagehead">
         <div>
-          <h1>挂号大厅</h1>
-          <p>科室与号源实时查询、乐观锁并发挂号、取号回执与退号</p>
+          <h1>挂号与排班</h1>
+          <p>查询排班与剩余号源，办理挂号、取号和退号</p>
         </div>
         <button className="outline-btn" disabled={loading || busy} onClick={() => void load()}>
           <RefreshCw size={15} />
@@ -469,14 +473,20 @@ export default function RegistrationPage({ user }: { user: User }) {
                   </span>
                 </div>
                 <div className="hint mt-2 flex flex-wrap gap-x-3 gap-y-1">
-                  <span>{d.building} {d.floorNo}F · {d.zoneIndex}区</span>
+                  <span>
+                    {d.building} {d.floorNo}F · {d.zoneIndex}区
+                  </span>
                   <span>单次约 {d.avgServiceMinutes} 分</span>
                 </div>
                 <div className="mt-3 flex items-baseline justify-between border-t border-slate-100 pt-2">
                   <span className="text-xs text-slate-500">当前排队</span>
                   <span
                     className={`font-semibold tabular-nums ${
-                      queue >= 15 ? 'text-rose-600' : queue >= 8 ? 'text-amber-600' : 'text-emerald-700'
+                      queue >= 15
+                        ? 'text-rose-600'
+                        : queue >= 8
+                          ? 'text-amber-600'
+                          : 'text-emerald-700'
                     }`}
                   >
                     {queue} 人
@@ -513,7 +523,7 @@ export default function RegistrationPage({ user }: { user: User }) {
             ) : (
               <div className="mt-4">
                 <p className="hint mb-3">
-                  收费员/管理员代挂须按姓名、卡号或手机号检索并明确选定患者档案，禁止用账号 ID 代替。
+                  收费员/管理员代挂须按姓名、卡号或手机号检索并明确选定患者档案，禁止用账号编号代替。
                 </p>
                 <div className="flex gap-2">
                   <input
@@ -523,13 +533,16 @@ export default function RegistrationPage({ user }: { user: User }) {
                     value={keyword}
                     onChange={(e) => setKeyword(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') void searchPatients().catch((err) => void handleError(err, false, 'view'))
+                      if (e.key === 'Enter')
+                        void searchPatients().catch((err) => void handleError(err, false, 'view'))
                     }}
                   />
                   <button
                     className="outline-btn shrink-0"
                     disabled={busy}
-                    onClick={() => void searchPatients().catch((err) => void handleError(err, false, 'view'))}
+                    onClick={() =>
+                      void searchPatients().catch((err) => void handleError(err, false, 'view'))
+                    }
                   >
                     <Search size={15} />
                     检索
@@ -563,7 +576,11 @@ export default function RegistrationPage({ user }: { user: User }) {
                         <div className="flex items-center gap-2">
                           <b className="text-sm">{p.name}</b>
                           <span className="hint">{p.patientNo}</span>
-                          {chosen && <span className="ml-auto text-xs font-semibold text-sky-700">已选定</span>}
+                          {chosen && (
+                            <span className="ml-auto text-xs font-semibold text-sky-700">
+                              已选定
+                            </span>
+                          )}
                         </div>
                         {p.allergyTags && (
                           <div className="text-xs text-amber-700 mt-1">过敏：{p.allergyTags}</div>
@@ -600,14 +617,19 @@ export default function RegistrationPage({ user }: { user: User }) {
                   <dt className="text-slate-500">接诊医生</dt>
                   <dd>{receipt.reg.doctorName ?? doctorName(receipt.reg.doctorId)}</dd>
                   <dt className="text-slate-500">排班时段</dt>
-                  <dd>{selectedSlot ? `${selectedSlot.workDate} ${slotNames[selectedSlot.timeSlot]}` : '—'}</dd>
+                  <dd>
+                    {selectedSlot
+                      ? `${selectedSlot.workDate} ${slotNames[selectedSlot.timeSlot]}`
+                      : '—'}
+                  </dd>
                   <dt className="text-slate-500">挂号费</dt>
                   <dd className="font-semibold text-sky-700">{money(receipt.reg.regFee)}</dd>
                 </dl>
                 <div className="caution flex gap-2">
                   <WalletCards size={18} className="shrink-0 mt-0.5" />
                   <span>
-                    已自动生成一笔 <b>UNPAID</b> 挂号账单，请前往「收费结算」缴费。支付前该单不会进入医生待诊队列，不可叫号；如需取消可在下方执行退号。
+                    已自动生成一笔 <b>待缴费</b>{' '}
+                    挂号账单，请前往「收费结算」缴费。支付前该单不会进入医生待诊队列，不可叫号；如需取消可在下方执行退号。
                   </span>
                 </div>
               </div>
@@ -622,7 +644,7 @@ export default function RegistrationPage({ user }: { user: User }) {
                 <CalendarDays />
                 医生排班与号源池
               </h2>
-              <span className="hint">剩余号源由数据库乐观锁 version 条件更新保护</span>
+              <span className="hint">余号以挂号提交时的实际结果为准</span>
             </div>
             <div className="flex flex-wrap items-center gap-3 mt-4">
               <label className="flex items-center gap-2 text-sm">
@@ -695,21 +717,36 @@ export default function RegistrationPage({ user }: { user: User }) {
                         )}
                       </div>
                       <div className="hint mt-2 flex flex-wrap gap-x-4 gap-y-1">
-                        <span>排班 #{slot.id} · {slot.workDate}</span>
-                        <span>挂号费 <b className="text-slate-700">{money(slot.regFee)}</b></span>
-                        {isAdmin && <span>版本 v{slot.version}（乐观锁）</span>}
+                        <span>
+                          排班 #{slot.id} · {slot.workDate}
+                        </span>
+                        <span>
+                          挂号费 <b className="text-slate-700">{money(slot.regFee)}</b>
+                        </span>
+                        {isAdmin && <span>号源版本 {slot.version}</span>}
                       </div>
                       <div className="mt-3">
                         <div className="flex justify-between text-xs text-slate-600 mb-1">
                           <span>
                             已约 {Math.max(0, total - remain)} / {total}
                           </span>
-                          <span className={full ? 'text-rose-600 font-semibold' : tight ? 'text-amber-700 font-semibold' : 'text-emerald-700 font-semibold'}>
+                          <span
+                            className={
+                              full
+                                ? 'text-rose-600 font-semibold'
+                                : tight
+                                  ? 'text-amber-700 font-semibold'
+                                  : 'text-emerald-700 font-semibold'
+                            }
+                          >
                             剩余 {remain} 号
                           </span>
                         </div>
                         <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
-                          <div className={`h-full rounded-full ${bar}`} style={{ width: `${usedPct}%` }} />
+                          <div
+                            className={`h-full rounded-full ${bar}`}
+                            style={{ width: `${usedPct}%` }}
+                          />
                         </div>
                       </div>
                     </div>
@@ -717,8 +754,14 @@ export default function RegistrationPage({ user }: { user: User }) {
                       <button
                         className="primary"
                         disabled={busy || full || !patient}
-                        aria-label={full ? `无余号：${dept?.name ?? ''} ${slotNames[slot.timeSlot]}` : '立即挂号'}
-                        title={!patient ? (isPatient ? '未绑定本人档案' : '请先选定代挂患者') : undefined}
+                        aria-label={
+                          full
+                            ? `无余号：${dept?.name ?? ''} ${slotNames[slot.timeSlot]}`
+                            : '立即挂号'
+                        }
+                        title={
+                          !patient ? (isPatient ? '未绑定本人档案' : '请先选定代挂患者') : undefined
+                        }
                         onClick={() => void book(slot)}
                       >
                         <ClipboardPlus size={17} />
@@ -737,7 +780,9 @@ export default function RegistrationPage({ user }: { user: User }) {
                 <Plus />
                 管理员新增排班
               </h2>
-              <p className="hint mt-2">医生须与所选门诊科室一致；同一医生同日同时段不可重复排班。</p>
+              <p className="hint mt-2">
+                医生须与所选门诊科室一致；同一医生同日同时段不可重复排班。
+              </p>
               <div className="grid sm:grid-cols-2 gap-3 mt-4">
                 <label className="text-sm">
                   门诊科室
@@ -791,7 +836,7 @@ export default function RegistrationPage({ user }: { user: User }) {
                   >
                     {Object.entries(slotNames).map(([code, label]) => (
                       <option key={code} value={code}>
-                        {label}（{code}）
+                        {label}
                       </option>
                     ))}
                   </select>
@@ -853,12 +898,12 @@ export default function RegistrationPage({ user }: { user: User }) {
           )}
         </div>
         {!isPatient && (
-          <p className="hint mt-2">员工不调用「我的挂号」接口；此处仅展示当前会话已办理的代挂回执。</p>
+          <p className="hint mt-2">
+            员工不调用「我的挂号」接口；此处仅展示当前会话已办理的代挂回执。
+          </p>
         )}
         <div className="mt-4 grid gap-3 md:grid-cols-2">
-          {records.length === 0 && (
-            <p className="hint col-span-full">暂无挂号记录。</p>
-          )}
+          {records.length === 0 && <p className="hint col-span-full">暂无挂号记录。</p>}
           {records.map((reg) => {
             const dept = deptById.get(reg.deptId)
             return (
@@ -895,7 +940,8 @@ export default function RegistrationPage({ user }: { user: User }) {
                     <span className="hint">{money(reg.regFee)}</span>
                   </div>
                   <p className="text-sm mt-2">
-                    {dept?.name ?? `科室 #${reg.deptId}`} · {reg.doctorName ?? doctorName(reg.doctorId)}
+                    {dept?.name ?? `科室 #${reg.deptId}`} ·{' '}
+                    {reg.doctorName ?? doctorName(reg.doctorId)}
                   </p>
                   <p className="text-xs text-slate-500 mt-1">
                     {reg.workDate
@@ -943,9 +989,7 @@ export default function RegistrationPage({ user }: { user: User }) {
         </div>
       </section>
 
-      <p className="footnote mt-4">
-        并发抢号由 doctor_schedule.version 乐观锁与事务保证；冲突返回 409 后仅刷新状态，不自动重放写请求。
-      </p>
+      <p className="footnote mt-4">如号源或挂号状态已变化，系统会刷新记录，请核对后再操作。</p>
     </>
   )
 }

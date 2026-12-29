@@ -13,18 +13,6 @@
   isolation: isolate;
 }
 
-.ana-page::before {
-  content: '';
-  position: absolute;
-  inset: -30px -24px auto;
-  height: 240px;
-  z-index: -1;
-  pointer-events: none;
-  background:
-    radial-gradient(circle at 6% 5%, #bae6fd66, transparent 36%),
-    radial-gradient(circle at 92% 16%, #99f6e44d, transparent 28%);
-}
-
 .ana-hero {
   display: flex;
   align-items: flex-end;
@@ -52,7 +40,7 @@
 }
 
 .ana-title-row h1 {
-  font-size: clamp(28px, 3vw, 39px);
+  font-size: 24px;
   line-height: 1.16;
   font-weight: 780;
   letter-spacing: -0.035em;
@@ -113,7 +101,7 @@
   gap: 7px;
   min-height: 38px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: 2px;
   padding: 8px 13px;
   font-size: 13px;
   font-weight: 650;
@@ -170,7 +158,7 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  border-radius: 11px;
+  border-radius: 2px;
   padding: 11px 14px;
   margin-bottom: 15px;
   font-size: 13px;
@@ -206,7 +194,7 @@
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--ana-line);
-  border-radius: 16px;
+  border-radius: 2px;
   padding: 16px 17px 15px;
   background: #fff;
   box-shadow: 0 7px 22px #163e640a;
@@ -240,7 +228,7 @@
   place-items: center;
   width: 34px;
   height: 34px;
-  border-radius: 10px;
+  border-radius: 2px;
   color: var(--accent);
   background: var(--tint);
 }
@@ -322,7 +310,7 @@
 
 .ana-panel {
   border: 1px solid var(--ana-line);
-  border-radius: 17px;
+  border-radius: 2px;
   background: #fff;
   padding: 20px 21px;
   box-shadow: 0 9px 28px #153b5d0b;
@@ -363,7 +351,7 @@
   place-items: center;
   width: 35px;
   height: 35px;
-  border-radius: 11px;
+  border-radius: 2px;
   color: var(--ana-blue);
   background: #e0f2fe;
 }
@@ -416,7 +404,7 @@
   margin-top: 4px;
   padding: 10px 8px;
   border: 1px solid #e8eef3;
-  border-radius: 12px;
+  border-radius: 2px;
   background: #f8fafc;
 }
 
@@ -452,7 +440,7 @@
   display: grid;
   place-items: center;
   min-height: 30px;
-  border-radius: 8px;
+  border-radius: 2px;
   font-size: 10px;
   font-weight: 750;
   font-variant-numeric: tabular-nums;
@@ -514,7 +502,7 @@
   align-items: center;
   gap: 9px;
   min-width: 0;
-  border-radius: 10px;
+  border-radius: 2px;
   background: #f8fafc;
   padding: 9px 10px;
 }
@@ -525,7 +513,7 @@
   place-items: center;
   width: 30px;
   height: 30px;
-  border-radius: 9px;
+  border-radius: 2px;
 }
 
 .ana-insight-red {
@@ -562,11 +550,9 @@
 
 .ana-revenue-total {
   margin-top: 20px;
-  border-radius: 12px;
+  border-radius: 2px;
   padding: 13px 14px;
-  background:
-    linear-gradient(135deg, #effbf7, #f0f9ff 72%),
-    white;
+  background: linear-gradient(135deg, #effbf7, #f0f9ff 72%), white;
   border: 1px solid #d7f2e8;
 }
 
@@ -608,7 +594,7 @@
   place-items: center;
   width: 58px;
   height: 58px;
-  border-radius: 18px;
+  border-radius: 2px;
   color: #0284c7;
   background: #e0f2fe;
 }
@@ -648,7 +634,7 @@
   --dept: #0284c7;
   --dept-soft: #e0f2fe;
   border: 1px solid #e3ebf1;
-  border-radius: 13px;
+  border-radius: 2px;
   padding: 13px;
   background: linear-gradient(180deg, #ffffff, #fbfdff);
   transition:
@@ -814,11 +800,9 @@
   height: 38px;
   overflow: hidden;
   margin-top: 5px;
-  border-radius: 7px;
+  border-radius: 2px;
   padding: 0 8px;
-  background:
-    linear-gradient(180deg, #f8fbfd, #f1f7fb),
-    white;
+  background: linear-gradient(180deg, #f8fbfd, #f1f7fb), white;
 }
 
 .ana-sample-bars i {
@@ -838,7 +822,7 @@
 
 .ana-forecast > div {
   min-width: 0;
-  border-radius: 8px;
+  border-radius: 2px;
   padding: 7px 6px;
   background: #f7fafc;
 }
@@ -932,7 +916,7 @@
   position: relative;
   width: min(100%, 470px);
   border: 1px solid #dce7ef;
-  border-radius: 20px;
+  border-radius: 2px;
   padding: 27px 27px 23px;
   background: white;
   box-shadow: 0 28px 80px #0f2b4557;
@@ -947,7 +931,7 @@
   place-items: center;
   width: 32px;
   height: 32px;
-  border-radius: 9px;
+  border-radius: 2px;
   color: #7890a5;
   background: #f4f7fa;
 }
@@ -957,7 +941,7 @@
   place-items: center;
   width: 50px;
   height: 50px;
-  border-radius: 15px;
+  border-radius: 2px;
   color: #b45309;
   background: #fef3c7;
 }
@@ -986,7 +970,7 @@
 
 .ana-dialog-scenarios span {
   border: 1px solid #e5edf3;
-  border-radius: 8px;
+  border-radius: 2px;
   padding: 6px 8px;
   color: #4d667d;
   background: #f8fafc;

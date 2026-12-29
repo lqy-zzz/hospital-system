@@ -34,6 +34,7 @@ export type DoctorQueueItem = {
   queueNumber: number
   regFee: number
   status: 'WAITING'
+  triagePriority: 'NORMAL' | 'URGENT' | 'PRIORITY'
   checkedInAt: string
 }
 export type DoctorSummary = { completed: number; waiting: number; remainQuota: number }
@@ -154,6 +155,7 @@ export type Audit = {
   }[]
 }
 export type Room = {
+  zoneIndex?: number
   id: number
   name: string
   floorNo: number
