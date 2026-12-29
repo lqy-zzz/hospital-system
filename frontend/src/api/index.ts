@@ -57,6 +57,7 @@ export function getCurrentConsultation() {
   return get<CurrentConsultation | null>('/doctor/current-consultation')
 }
 export type Overview = {
+  demoData?: boolean
   registrations: number
   revenue: number
   blocked: number
@@ -267,6 +268,7 @@ api.interceptors.request.use((config) => {
       '/auth/reset-password',
       '/auth/reset-options',
       '/auth/patient-sms',
+      '/auth/patient-sms/signup',
       '/auth/patient-sms/reset',
     ].includes(config.url ?? '')
   ) {

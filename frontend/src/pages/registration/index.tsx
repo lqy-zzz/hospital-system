@@ -10,10 +10,10 @@ import {
   Search,
   Ticket,
   UserRound,
-  UsersRound,
   WalletCards,
   XCircle,
 } from 'lucide-react'
+import './departments.css'
 import { ApiError, get, post, type Patient, type User } from '../../api'
 
 type Dept = {
@@ -72,12 +72,28 @@ type UserPage = { total: number; records: StaffUser[] }
 
 type PendingBill = { id: number; bizType: string; bizId: number; amount: number }
 
-const deptTypes: Record<Dept['deptType'], string> = {
-  OUTPATIENT: '门诊科室',
-  EXAM: '检查室',
-  PHARMACY: '药房',
-  CASHIER: '收费窗口',
+function DepartmentInfo({ dept }: { dept: Dept }) {
+  const queue = Math.max(0, dept.currentQueueCount ?? 0)
+  return (
+    <span className="dept-info">
+      <strong>{dept.name}</strong>
+      <span className="dept-queue">
+        排队{' '}
+        <b
+          style={{
+            color: queue >= 15 ? 'var(--danger)' : queue >= 8 ? '#a34b00' : 'var(--success)',
+          }}
+        >
+          {queue} 人
+        </b>
+      </span>
+      <span className="hint">
+        {dept.building} {dept.floorNo}F · {dept.zoneIndex}区 · 单次约 {dept.avgServiceMinutes} 分
+      </span>
+    </span>
+  )
 }
+
 const slotNames: Record<Slot['timeSlot'], string> = {
   AM: '上午',
   PM: '下午',
@@ -89,12 +105,6 @@ const regStatus: Record<Reg['status'], string> = {
   COMPLETED: '已完诊',
   CANCELLED: '已退号',
 }
-// 仅用于演示种子账号的姓名展示；其余医生显示编号，不臆造姓名。
-const demoDoctors: Record<number, string> = {
-  2: '张明远医生',
-  3: '李清岚医生',
-}
-
 function localToday() {
   const now = new Date()
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
@@ -148,8 +158,9 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
   const [notice, setNotice] = useState('')
 
   const deptById = new Map(departments.map((d) => [d.id, d]))
-  const doctorName = (id: number) => doctorNames[id] ?? demoDoctors[id] ?? `医生 #${id}`
+  const doctorName = (id: number) => doctorNames[id] ?? `医生 #${id}`
   const outpatientDepts = departments.filter((d) => d.enabled && d.deptType === 'OUTPATIENT')
+  const services = departments.filter((d) => d.enabled && d.deptType !== 'OUTPATIENT')
   const doctorOptions = staff.filter(
     (s) =>
       s.role === 'DOCTOR' && s.enabled && (!form.deptId || String(s.deptId ?? '') === form.deptId),
@@ -438,64 +449,46 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
         </div>
       )}
 
-      <section className="panel mb-5">
+      <section className="panel mb-5" aria-label="科室与实时排队">
         <div className="linehead">
           <h2>
-            <UsersRound />
-            科室与实时排队
+            <CalendarDays />
+            门诊挂号
           </h2>
-          <span className="hint">点击门诊科室筛选排班，其他区域仅展示实时队列</span>
+          <span className="hint">选择科室筛选下方排班，再选择医生和时段挂号</span>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-4">
-          {departments.map((d) => {
-            const selectable = d.enabled && d.deptType === 'OUTPATIENT'
-            const active = selectable && deptId === d.id
-            const queue = Math.max(0, d.currentQueueCount ?? 0)
+        <div className="dept-choices">
+          {outpatientDepts.map((d) => {
+            const active = deptId === d.id
             return (
               <button
                 key={d.id}
                 type="button"
-                disabled={!selectable}
-                aria-pressed={selectable ? active : undefined}
+                aria-pressed={active}
                 onClick={() => void selectDept(active ? null : d.id)}
-                className={`text-left rounded-xl border p-4 transition ${
-                  active
-                    ? 'border-sky-400 bg-sky-50 shadow-sm'
-                    : selectable
-                      ? 'border-slate-200 bg-white hover:border-sky-300 hover:bg-sky-50/50'
-                      : 'border-slate-200 bg-slate-50/70 opacity-75'
-                }`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <b className="text-[15px] text-slate-800">{d.name}</b>
-                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 shrink-0">
-                    {deptTypes[d.deptType]}
-                  </span>
-                </div>
-                <div className="hint mt-2 flex flex-wrap gap-x-3 gap-y-1">
-                  <span>
-                    {d.building} {d.floorNo}F · {d.zoneIndex}区
-                  </span>
-                  <span>单次约 {d.avgServiceMinutes} 分</span>
-                </div>
-                <div className="mt-3 flex items-baseline justify-between border-t border-slate-100 pt-2">
-                  <span className="text-xs text-slate-500">当前排队</span>
-                  <span
-                    className={`font-semibold tabular-nums ${
-                      queue >= 15
-                        ? 'text-rose-600'
-                        : queue >= 8
-                          ? 'text-amber-600'
-                          : 'text-emerald-700'
-                    }`}
-                  >
-                    {queue} 人
-                  </span>
-                </div>
+                <DepartmentInfo dept={d} />
+                <span className="dept-action">{active ? '取消筛选' : '筛选排班'}</span>
               </button>
             )
           })}
+          {!loading && !outpatientDepts.length && <p className="hint">暂无开放的门诊科室</p>}
         </div>
+        {services.length > 0 && (
+          <details className="dept-services" open>
+            <summary>
+              检查、取药与缴费排队<span>无需挂号</span>
+            </summary>
+            <p className="hint">检查需医生开单，取药需已缴费的处方。收费窗口办理缴费。</p>
+            <ul>
+              {services.map((d) => (
+                <li key={d.id}>
+                  <DepartmentInfo dept={d} />
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
       </section>
 
       <div className="columns">

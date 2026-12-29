@@ -23,6 +23,7 @@ public class AuthServiceImpl implements AuthService {
     private final org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder passwords;
     private final JwtService jwt;
     private final JdbcClient db;
+    private final PatientSmsService sms;
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final int RESET_MINUTES = 15;
     private static final Map<String, String> STAFF =
@@ -33,7 +34,9 @@ public class AuthServiceImpl implements AuthService {
             PatientProfileMapper patients,
             org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder passwords,
             JwtService jwt,
-            JdbcClient db) {
+            JdbcClient db,
+            PatientSmsService sms) {
+        this.sms = sms;
         this.db = db;
         this.users = users;
         this.patients = patients;
@@ -62,6 +65,13 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public SysUser register(Account input) {
+        checkPasswordLength(input.password());
+        require(
+                !input.username().matches("1[3-9][0-9]{9}")
+                        || input.username().equals(input.phone()),
+                400,
+                "手机登录名必须与验证手机号一致");
+        sms.verifySignup(input.phone(), input.code());
         var user = create(input, "PATIENT", false);
         PatientProfile p = new PatientProfile();
         p.patientNo = Actor.number("P");
@@ -90,7 +100,8 @@ public class AuthServiceImpl implements AuthService {
                         input.realName().strip(),
                         input.phone(),
                         input.role(),
-                        null);
+                        null,
+                        input.code());
         if ("PATIENT".equals(input.role())) return register(account);
         require(STAFF.containsKey(input.role()), 400, "请选择患者或员工岗位");
         return create(account, input.role(), true);
@@ -109,7 +120,7 @@ public class AuthServiceImpl implements AuthService {
             changed(
                     db.sql(
                                     "delete from sys_user where id=? and pending_review=1 and"
-                                        + " enabled=0 and role=?")
+                                            + " enabled=0 and role=?")
                             .param(id)
                             .param(user.role)
                             .update());
@@ -119,7 +130,7 @@ public class AuthServiceImpl implements AuthService {
         require(
                 db.sql(
                                 "select id from department where id=? and enabled=1 and dept_type=?"
-                                    + " for update")
+                                        + " for update")
                         .param(input.deptId())
                         .param(STAFF.get(user.role))
                         .query(Long.class)
@@ -130,7 +141,7 @@ public class AuthServiceImpl implements AuthService {
         changed(
                 db.sql(
                                 "update sys_user set enabled=1, pending_review=0, dept_id=? where"
-                                    + " id=? and role=? and pending_review=1 and enabled=0")
+                                        + " id=? and role=? and pending_review=1 and enabled=0")
                         .param(input.deptId())
                         .param(id)
                         .param(user.role)

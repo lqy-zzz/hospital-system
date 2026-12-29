@@ -87,7 +87,7 @@ class AccountAccessTest extends IntegrationTest {
     @Test
     void newPatientGetsSeparateProfileEvenWhenContactMatches() throws Exception {
         String phone = "13900000007";
-        var data = signup(phone, "PATIENT");
+        var data = verifiedSignup(phone);
         var user = request(null, "/auth/signup", data, 200);
         assertThat(user.path("enabled").asBoolean()).isTrue();
         request(null, "/auth/signup", signup(phone, "DOCTOR"), 409);
@@ -160,7 +160,7 @@ class AccountAccessTest extends IntegrationTest {
         String phone = "13800000301";
         String path =
                 "/admin/users/"
-                        + request(null, "/auth/signup", signup(phone, "PATIENT"), 200)
+                        + request(null, "/auth/signup", verifiedSignup(phone), 200)
                                 .path("id")
                                 .asLong()
                         + "/reset-code";
@@ -185,7 +185,7 @@ class AccountAccessTest extends IntegrationTest {
     @Test
     void expiredResetIsRejected() throws Exception {
         String phone = "13800000302";
-        long id = request(null, "/auth/signup", signup(phone, "PATIENT"), 200).path("id").asLong();
+        long id = request(null, "/auth/signup", verifiedSignup(phone), 200).path("id").asLong();
         String path = "/admin/users/" + id + "/reset-code";
         String code = request(login("admin"), path, "{}", 200).path("code").asString();
         db.sql("update sys_user set reset_expires_at='2000-01-01 00:00:00' where id=?")
@@ -195,6 +195,63 @@ class AccountAccessTest extends IntegrationTest {
     }
 
     private static final String SMS = "/auth/patient-sms";
+
+    private static final String SIGNUP_SMS = SMS + "/signup";
+
+    private String withCode(String phone, String code) {
+        return signup(phone, "PATIENT").replace("{", "{\"code\":\"" + code + "\",");
+    }
+
+    private String verifiedSignup(String phone) throws Exception {
+        return withCode(
+                phone,
+                request(null, SIGNUP_SMS, phoneBody(phone), 200).path("demoCode").asString());
+    }
+
+    @Test
+    void registrationRequiresTheCodeForThisPhoneOnBothEndpoints() throws Exception {
+        String phone = "13800000811";
+        String legacy = signup(phone, "PATIENT").replace("{", "{\"username\":\"legacy\",");
+        request(null, "/auth/register", legacy, 400);
+        request(null, "/auth/signup", signup(phone, "PATIENT"), 400);
+        request(null, SIGNUP_SMS, phoneBody("13800000006"), 409);
+        request(null, SIGNUP_SMS, phoneBody("invalid"), 400);
+        String data = verifiedSignup(phone);
+        request(null, SIGNUP_SMS, phoneBody(phone), 429);
+        request(null, "/auth/signup", data.replace(phone, "13800000812"), 400);
+        request(null, "/auth/signup", withCode(phone, "000000"), 400);
+        request(null, "/auth/login", credentials(phone, "Example123"), 401);
+        request(null, "/auth/signup", data, 200);
+        request(null, "/auth/signup", data, 409);
+        request(null, SIGNUP_SMS, phoneBody(phone), 409);
+        request(
+                null,
+                SMS + "/reset",
+                smsReset(phone, json.readTree(data).path("code").asString()),
+                400);
+    }
+
+    @Test
+    void registrationFailsAfterFiveErrorsAndForNonLocalClients() throws Exception {
+        String phone = "13800000813";
+        String data = verifiedSignup(phone);
+        for (String path : java.util.List.of(SIGNUP_SMS, "/auth/signup")) {
+            exchange(
+                    null,
+                    post("/api/v1" + path)
+                            .contentType("application/json")
+                            .content(path.equals(SIGNUP_SMS) ? phoneBody(phone) : data)
+                            .with(
+                                    req -> {
+                                        req.setRemoteAddr("192.0.2.1");
+                                        return req;
+                                    }),
+                    403);
+        }
+        for (int i = 0; i < 5; i++) request(null, "/auth/signup", withCode(phone, "000000"), 400);
+        request(null, "/auth/signup", data, 400);
+        request(null, SIGNUP_SMS, phoneBody(phone), 429);
+    }
 
     private String phoneBody(String phone) {
         return "{\"phone\":\"" + phone + "\"}";
@@ -207,7 +264,7 @@ class AccountAccessTest extends IntegrationTest {
     @Test
     void patientSmsRevokesSessionsAndAdminCode() throws Exception {
         String phone = "13800000601";
-        long id = request(null, "/auth/signup", signup(phone, "PATIENT"), 200).path("id").asLong();
+        long id = request(null, "/auth/signup", verifiedSignup(phone), 200).path("id").asLong();
         String old = credentials(phone, "Example123");
         String token = request(null, "/auth/login", old, 200).path("token").asString();
         String previous =
@@ -262,7 +319,7 @@ class AccountAccessTest extends IntegrationTest {
     @Test
     void repeatedErrorsInvalidatePatientCode() throws Exception {
         String phone = "13800000602";
-        request(null, "/auth/signup", signup(phone, "PATIENT"), 200);
+        request(null, "/auth/signup", verifiedSignup(phone), 200);
         String code = request(null, SMS, phoneBody(phone), 200).path("demoCode").asString();
         for (int i = 0; i < 5; i++) request(null, SMS + "/reset", smsReset(phone, "000000"), 400);
         request(null, SMS + "/reset", smsReset(phone, code), 400);
@@ -272,20 +329,19 @@ class AccountAccessTest extends IntegrationTest {
     @Test
     void smsRechecksEligibilityAndRejectsSharedPhone() throws Exception {
         String phone = "13800000603";
-        long id = request(null, "/auth/signup", signup(phone, "PATIENT"), 200).path("id").asLong();
+        long id = request(null, "/auth/signup", verifiedSignup(phone), 200).path("id").asLong();
         String code = request(null, SMS, phoneBody(phone), 200).path("demoCode").asString();
         db.sql("update sys_user set enabled=0 where id=?").param(id).update();
         request(null, SMS + "/reset", smsReset(phone, code), 400);
         request(null, SMS, phoneBody(phone), 400);
         db.sql("update sys_user set enabled=1 where id=?").param(id).update();
-        request(
-                null,
-                "/auth/register",
-                "{\"username\":\"sharednumber\",\"phone\":\""
-                        + phone
-                        + "\",\"realName\":\"同号演示\",\"password\":\"Example123\"}",
-                200);
-        request(null, SMS, phoneBody(phone), 400);
-        request(null, SMS + "/reset", smsReset(phone, code), 400);
+        // 模拟旧数据中已存在的同号账号，新注册不允许再创建这种记录。
+        db.sql("update sys_user set phone=? where username='patient1'").param(phone).update();
+        try {
+            request(null, SMS, phoneBody(phone), 400);
+            request(null, SMS + "/reset", smsReset(phone, code), 400);
+        } finally {
+            db.sql("update sys_user set phone='13800000006' where username='patient1'").update();
+        }
     }
 }

@@ -42,6 +42,17 @@ with sync_playwright() as w:
         p.locator('#password').fill(demo)
         p.locator('#confirm').fill(demo)
         patient = role == 'PATIENT'
+        if patient:
+            click(p, '获取验证码')
+            sms = p.locator('.sms-message strong').inner_text()
+            assert len(sms) == 6 and sms.isdigit()
+            expect(p.locator('.sms-send')).to_be_disabled()
+            p.locator('#code').fill('000000')
+            click(p, '完成注册')
+            expect(p.get_by_role('alert')).to_contain_text('验证码错误')
+            p.locator('#code').fill(sms)
+        else:
+            expect(p.locator('.sms-send')).to_have_count(0)
         if role == 'DOCTOR':
             snap(p, 'doctor')
         click(p, '完成注册' if patient else '提交员工申请')
@@ -56,15 +67,32 @@ with sync_playwright() as w:
         snap(patient, 'login')
         patient.set_viewport_size({'width': 390, 'height': 844})
         snap(patient, 'mobile')
+        patient.set_viewport_size({'width': 1440, 'height': 880})
         click(patient, '注册账号')
+        expect(patient.locator('.sms-send')).to_be_visible()
         snap(patient, 'patient')
+        patient.set_viewport_size({'width': 390, 'height': 844})
+        snap(patient, 'patient-mobile')
         click(patient, '返回登录')
         phone = '13800000501'
         signup(patient, phone, 'PATIENT', '演示患者')
         login(patient, phone)
         expect(patient.get_by_title('当前用户')).to_contain_text('演示患者')
         assert int(patient.evaluate("sessionStorage.getItem('his.patientId')")) > 3
-        print('患者注册和档案绑定通过', flush=True)
+        print('患者注册短信和档案绑定通过', flush=True)
+        patient.set_viewport_size({'width': 1440, 'height': 880})
+        click(patient, '挂号与排班')
+        choices = patient.locator('.dept-choices button')
+        expect(choices).to_have_count(2)
+        expect(patient.locator('.dept-services li')).to_have_count(6)
+        expect(patient.locator('.dept-services button')).to_have_count(0)
+        choices.last.click()
+        expect(patient.get_by_label('门诊科室筛选')).to_have_value('2')
+        expect(patient.locator('article').filter(has_text='心内科门诊').first).to_be_visible()
+        snap(patient, 'departments')
+        patient.set_viewport_size({'width': 390, 'height': 844})
+        snap(patient, 'departments-mobile')
+        print('门诊排班筛选与服务队列分区通过', flush=True)
         staff = page()
         members = [('DOCTOR', '医生', '1'), ('CASHIER', '收费员', '8'), ('PHARMACIST', '药师', '7')]
         for role, title, unit in members:

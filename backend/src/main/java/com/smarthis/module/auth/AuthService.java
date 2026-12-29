@@ -15,13 +15,15 @@ public interface AuthService {
             @NotBlank String realName,
             String phone,
             String role,
-            Long deptId) {}
+            Long deptId,
+            String code) {}
 
     record Signup(
             @NotBlank @Pattern(regexp = "1[3-9][0-9]{9}") String phone,
             @NotBlank @Size(max = 50) String realName,
             @NotBlank String role,
-            @NotBlank @Size(min = 8, max = 72) String password) {}
+            @NotBlank @Size(min = 8, max = 72) String password,
+            String code) {}
 
     record Review(@NotNull Boolean approve, Long deptId) {}
 

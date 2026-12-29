@@ -6,10 +6,12 @@ type Message = { demoCode: string; expiresInSeconds: number; resendAfterSeconds:
 
 export default function PatientSms({
   phone,
+  purpose,
   lock,
   fail,
 }: {
   phone: string
+  purpose: 'signup' | 'reset'
   lock: (busy: boolean) => void
   fail: (error: string) => void
 }) {
@@ -41,11 +43,12 @@ export default function PatientSms({
   }, [message, fail])
 
   async function send() {
-    if (!/^1[3-9]\d{9}$/.test(phone)) return fail('请输入患者账号绑定的 11 位手机号')
+    if (!/^1[3-9]\d{9}$/.test(phone)) return fail('请输入 11 位手机号')
     lock(true)
     fail('')
     try {
-      const data = await post<Message>('/auth/patient-sms', { phone })
+      const path = purpose === 'signup' ? '/auth/patient-sms/signup' : '/auth/patient-sms'
+      const data = await post<Message>(path, { phone })
       setCode('')
       setMessage(data)
       setRetryAt(Date.now() + data.resendAfterSeconds * 1000)

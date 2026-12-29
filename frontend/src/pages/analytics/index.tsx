@@ -241,7 +241,7 @@ export default function AnalyticsPage({ user }: { user: User }) {
             <RefreshCw size={16} className={refreshing ? 'ana-spin' : ''} />
             {refreshing ? '同步中' : '刷新'}
           </button>
-          {admin && (
+          {admin && overview?.demoData && (
             <button
               className="ana-button ana-button-reset"
               onClick={() => setConfirming(true)}

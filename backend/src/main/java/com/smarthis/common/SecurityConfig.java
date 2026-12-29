@@ -63,6 +63,7 @@ public class SecurityConfig {
                                                 "/api/v1/auth/signup",
                                                 "/api/v1/auth/reset-password",
                                                 "/api/v1/auth/patient-sms",
+                                                "/api/v1/auth/patient-sms/signup",
                                                 "/api/v1/auth/patient-sms/reset")
                                         .permitAll()
                                         .requestMatchers(

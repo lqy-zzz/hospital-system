@@ -38,14 +38,22 @@ export default function Login({ onLogin }: { onLogin: (user: User) => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [smsEnabled, setSmsEnabled] = useState(false)
+  const [options, setOptions] = useState<{
+    patientSms: boolean
+    patientSignupSms: boolean
+    demoData: boolean
+  } | null>(null)
   const sms = mode === 'sms'
   const phoneField = sms || mode === 'signup'
   const login = mode === 'login'
   const signup = mode === 'signup'
   const patient = role === 'PATIENT'
+  const smsEnabled = signup ? options?.patientSignupSms : options?.patientSms
 
   useEffect(() => {
+    get<NonNullable<typeof options>>('/auth/reset-options')
+      .then(setOptions)
+      .catch(() => setOptions(null))
     sessionStorage.removeItem('his.patientId')
     window.dispatchEvent(
       new CustomEvent('his:profile-change', { detail: { userId: null, patientId: null } }),
@@ -59,23 +67,13 @@ export default function Login({ onLogin }: { onLogin: (user: User) => void }) {
     setVisible(false)
     setError('')
     setNotice(message)
-    if (next === 'sms' && username === 'patient1') setName('13800000006')
+    if (options?.demoData && next === 'sms' && username === 'patient1') setName('13800000006')
     else if ((next === 'signup' || next === 'sms') && !/^1\d{10}$/.test(username)) setName('')
   }
 
-  async function forgot() {
-    setBusy(true)
-    try {
-      const options = await get<{ patientSms: boolean }>('/auth/reset-options')
-      setSmsEnabled(options.patientSms)
-      const staffAccount = accounts.some(([id, , , key]) => id === username && key !== 'PATIENT')
-      switchTo(options.patientSms && !staffAccount ? 'sms' : 'reset')
-    } catch {
-      setSmsEnabled(false)
-      switchTo('reset')
-    } finally {
-      setBusy(false)
-    }
+  function forgot() {
+    const staffAccount = accounts.some(([id, , , key]) => id === username && key !== 'PATIENT')
+    switchTo(options?.patientSms && !staffAccount ? 'sms' : 'reset')
   }
 
   async function submit(e: FormEvent<HTMLFormElement>) {
@@ -97,7 +95,9 @@ export default function Login({ onLogin }: { onLogin: (user: User) => void }) {
       if (signup) {
         const realName = String(form.get('realName')).trim()
         if (!realName) return setError('请填写姓名')
-        await post('/auth/signup', { phone: account, password, realName, role })
+        const code = patient ? String(form.get('code') ?? '') : undefined
+        if (patient && !/^\d{6}$/.test(code ?? '')) return setError('请输入 6 位短信验证码')
+        await post('/auth/signup', { phone: account, password, realName, role, code })
         switchTo(
           'login',
           patient
@@ -179,7 +179,14 @@ export default function Login({ onLogin }: { onLogin: (user: User) => void }) {
               {signup && (
                 <>
                   <label htmlFor="role">注册身份</label>
-                  <select id="role" value={role} onChange={(e) => setRole(e.target.value as Role)}>
+                  <select
+                    id="role"
+                    value={role}
+                    onChange={(e) => {
+                      setRole(e.target.value as Role)
+                      setError('')
+                    }}
+                  >
                     <option value="PATIENT">患者</option>
                     {accounts.slice(1, 4).map(([id, name, , key]) => (
                       <option key={id} value={key}>
@@ -201,7 +208,7 @@ export default function Login({ onLogin }: { onLogin: (user: User) => void }) {
                       required
                       autoComplete="off"
                       maxLength={50}
-                      placeholder="请输入演示姓名"
+                      placeholder="请输入姓名"
                     />
                   </div>
                 </>
@@ -264,8 +271,22 @@ export default function Login({ onLogin }: { onLogin: (user: User) => void }) {
                   }}
                 />
               </div>
-              {signup && <p className="access-help">仅作账号使用，不发送短信。</p>}
-              {sms && <PatientSms key={username} phone={username} lock={setBusy} fail={setError} />}
+              {signup &&
+                patient &&
+                (smsEnabled ? (
+                  <p className="access-help">模拟验证码显示在本页，手机不会收到短信。</p>
+                ) : (
+                  <p role="alert">当前服务未开启注册短信验证，暂时无法注册患者账号。</p>
+                ))}
+              {(sms || (signup && patient && smsEnabled)) && (
+                <PatientSms
+                  key={username}
+                  purpose={signup ? 'signup' : 'reset'}
+                  phone={username}
+                  lock={setBusy}
+                  fail={setError}
+                />
+              )}
               {mode === 'reset' && (
                 <>
                   <label htmlFor="code">重置码</label>
@@ -327,7 +348,7 @@ export default function Login({ onLogin }: { onLogin: (user: User) => void }) {
               )}
               {error && <p role="alert">{error}</p>}
               {notice && <p role="status">{notice}</p>}
-              <button className="primary" type="submit">
+              <button className="primary" type="submit" disabled={signup && patient && !smsEnabled}>
                 {busy
                   ? '正在提交…'
                   : login
@@ -339,7 +360,7 @@ export default function Login({ onLogin }: { onLogin: (user: User) => void }) {
                       : '确认重置密码'}
                 <ArrowRight size={18} />
               </button>
-              {login && (
+              {login && options?.demoData && (
                 <section className="demo-roles">
                   <p>
                     演示账号<span>选择角色自动填入</span>

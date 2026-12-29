@@ -41,6 +41,27 @@ class PatientSmsTest extends IntegrationTest {
     }
 
     @Test
+    void signupCodesAreSingleUseAndExpireAfterFiveMinutes() {
+        var clock = mock(Clock.class);
+        var sms = new PatientSmsService(db, passwords, clock);
+        var now = Instant.parse("2026-12-28T00:00:00Z");
+        String phone = "13800000802";
+        when(clock.instant()).thenReturn(now);
+        String first = sms.sendSignup(phone).demoCode();
+        when(clock.instant()).thenReturn(now.plusSeconds(60));
+        String next = sms.sendSignup(phone).demoCode();
+        assertThatThrownBy(() -> sms.verifySignup(phone, first))
+                .isInstanceOf(BusinessException.class);
+        sms.verifySignup(phone, next);
+        assertThatThrownBy(() -> sms.verifySignup(phone, next))
+                .isInstanceOf(BusinessException.class);
+        String last = sms.sendSignup(phone).demoCode();
+        when(clock.instant()).thenReturn(now.plusSeconds(360));
+        assertThatThrownBy(() -> sms.verifySignup(phone, last))
+                .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
     void noSimulationByDefaultOnPersistentDatabaseOrExposedAddress() {
         var env =
                 new MockEnvironment()
@@ -50,12 +71,17 @@ class PatientSmsTest extends IntegrationTest {
         var sms = new PatientSmsService(db, passwords);
         var request = new MockHttpServletRequest();
         var body = new PatientSmsController.Request("13800000006");
-        var controller = new PatientSmsController(sms, env);
+        var controller = new PatientSmsController(sms, new PatientSmsAccess(env));
         assertThatThrownBy(() -> controller.send(request, body))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(
+                        () ->
+                                controller.signup(
+                                        request, new PatientSmsController.Request("13800000801")))
                 .isInstanceOf(BusinessException.class);
         env.setProperty("smarthis.demo-sms", "true");
         env.setProperty("server.address", "0.0.0.0");
-        var exposed = new PatientSmsController(sms, env);
+        var exposed = new PatientSmsController(sms, new PatientSmsAccess(env));
         assertThatThrownBy(() -> exposed.send(request, body)).isInstanceOf(BusinessException.class);
     }
 }

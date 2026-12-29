@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 @Component
-@Profile({"dev", "test"})
+@Profile("!team & (dev | test)")
 public class DataInitializer implements ApplicationRunner {
     private final SysUserMapper users;
     private final BCryptPasswordEncoder passwords;
