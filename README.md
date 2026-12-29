@@ -5,7 +5,11 @@
 
 ---
 
-## 临床工作台 v1.3
+## SmartHIS v3.0.0
+
+[正式版下载](https://github.com/lqy-zzz/hospital-system/releases/tag/v3.0.0) · [六人分支整合与验收记录](docs/verification/v3.0.0.md)
+
+本版沿用临床工作台 v1.3 的界面与数据库迁移编号。团队环境请使用虚构资料，模拟验证码会在页面显示。
 
 云主机实训可参考[云端团队部署和打包说明](tools/cloud/README.md)。启动包不含本地团队账号、密钥或业务数据。
 

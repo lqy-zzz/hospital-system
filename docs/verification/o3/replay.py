@@ -73,17 +73,23 @@ with sync_playwright() as w:
         wait('候诊总表')
         click('叫号')
         wait('完成接诊')
+        tool('问诊病历')
+        chief = p.get_by_placeholder('记录患者自述')
+        chief.fill('咳嗽两天，伴发热')
         tool('生命体征录入')
         for loc, val in zip(p.locator('.pair input').all(), [37.8, 121, 78, 91, 97, 18]):
             loc.fill(str(val))
-        click('保存体征')
+        # 保存体征触发同一挂号的全景刷新，不能覆盖未提交的主诉。
+        with p.expect_response(lambda r: r.request.method == 'GET' and r.url.endswith('/vitals')) as refresh:
+            click('保存体征')
+        assert refresh.value.ok
         wait('体征已保存')
         tool('AI 智能助手')
         p.locator('.drawer:visible textarea').fill('咳嗽两天，伴发热')
         click('生成预问诊摘要')
         wait('分诊建议')
         tool('问诊病历')
-        p.get_by_placeholder('记录患者自述').fill('咳嗽两天，伴发热')
+        assert chief.input_value() == '咳嗽两天，伴发热'
         click('AI 生成 SOAP 草稿')
         wait('已复核草稿')
         p.locator('.drawer:visible textarea').nth(2).fill('咳嗽原因待查（教学演示）')
