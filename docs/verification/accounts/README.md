@@ -33,4 +33,4 @@ dist/assets/campus-ZLbPlcwb.jpg     239.69 kB
 
 ## 照片署名
 
-[深圳大学总医院2022.jpg](https://commons.wikimedia.org/wiki/File:深圳大学总医院2022.jpg) 由 Iswzo 摄于 2022 年 7 月 31 日，来自维基共享资源，按 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) 许可使用。仓库保留 1280 像素宽的[照片文件](../../../frontend/src/pages/login/campus.jpg)。页面通过 CSS 适配画幅并叠加渐变，照片及其适配版本沿用该许可。仅作实训场景配图，与院方无合作或背书关系。
+[深圳大学总医院2022.jpg](https://commons.wikimedia.org/wiki/File:深圳大学总医院2022.jpg) 由 Iswzo 摄于 2022 年 7 月 31 日，来自维基共享资源，按 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) 许可使用。仓库保留 1280 像素宽的[照片文件](../../../frontend/src/pages/login/campus.jpg)。页面通过 CSS 适配画幅，照片及其适配版本沿用该许可。仅作实训场景配图，与院方无合作或背书关系。

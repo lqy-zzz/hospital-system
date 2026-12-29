@@ -35,42 +35,14 @@
 }
 .campus {
   position: relative;
-  isolation: isolate;
-  background: var(--teal);
-  display: flex;
-  align-items: flex-end;
-  color: white;
 }
-.campus .hospital,
-.campus::after {
+.campus .hospital {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
   object-position: 42% center;
-  z-index: -1;
-}
-.campus::after {
-  content: '';
-  background: linear-gradient(
-    0deg,
-    rgba(0, 49, 52, 0.98),
-    rgba(0, 64, 66, 0.75) 18%,
-    transparent 49%
-  );
-}
-.campus > div {
-  padding: 0 32px 38px 42px;
-}
-.campus h1 {
-  font-size: 34px;
-  font-weight: 600;
-  letter-spacing: 1px;
-}
-.campus p {
-  font-size: 16px;
-  margin-top: 6px;
 }
 .access-form {
   min-width: 0;
@@ -91,13 +63,13 @@
 .access-title {
   margin-bottom: 24px;
 }
-.access-title h2 {
+.access-title h1 {
   font-size: 24px;
   font-weight: 600;
   position: relative;
   padding-bottom: 10px;
 }
-.access-title h2:after {
+.access-title h1:after {
   content: '';
   position: absolute;
   left: 0;
@@ -238,15 +210,6 @@
   .access-form {
     padding: 32px 28px;
   }
-  .campus > div {
-    padding: 0 16px 24px 24px;
-  }
-  .campus h1 {
-    font-size: 28px;
-  }
-  .campus p {
-    font-size: 14px;
-  }
 }
 @media (max-width: 760px) {
   .access-wrap {
@@ -258,8 +221,6 @@
   .campus {
     height: clamp(100px, 18dvh, 158px);
   }
-  .campus::after,
-  .campus > div,
   .login .topbar .clinic {
     display: none;
   }

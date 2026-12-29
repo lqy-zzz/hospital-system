@@ -129,17 +129,13 @@ export default function Login({ onLogin }: { onLogin: (user: User) => void }) {
       </header>
       <div className="access-wrap">
         <div className="access-panel">
-          <section className="campus">
+          <div className="campus">
             <img className="hospital" src={campus} alt="深圳大学总医院门诊楼与院区入口实景" />
-            <div>
-              <h1>智慧门诊系统</h1>
-              <p>预约挂号、门诊接诊、缴费与取药</p>
-            </div>
-          </section>
+          </div>
           <form key={mode} className="access-form" onSubmit={submit}>
             <fieldset disabled={busy}>
               <div className="access-title">
-                <h2>{login ? '账号登录' : signup ? '注册账号' : '重置密码'}</h2>
+                <h1>{login ? '账号登录' : signup ? '注册账号' : '重置密码'}</h1>
                 <button
                   className="access-link"
                   type="button"
