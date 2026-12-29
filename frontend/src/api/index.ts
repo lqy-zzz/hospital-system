@@ -260,9 +260,15 @@ api.interceptors.request.use((config) => {
   const token = sessionStorage.getItem('his.token')
   if (
     token &&
-    !['/auth/login', '/auth/register', '/auth/signup', '/auth/reset-password'].includes(
-      config.url ?? '',
-    )
+    ![
+      '/auth/login',
+      '/auth/register',
+      '/auth/signup',
+      '/auth/reset-password',
+      '/auth/reset-options',
+      '/auth/patient-sms',
+      '/auth/patient-sms/reset',
+    ].includes(config.url ?? '')
   ) {
     config.headers.Authorization = 'Bearer ' + token
   }

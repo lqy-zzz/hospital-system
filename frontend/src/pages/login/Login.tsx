@@ -15,7 +15,8 @@ import {
   WalletCards,
   Smartphone,
 } from 'lucide-react'
-import { post, type Session, type User, type Role } from '../../api'
+import PatientSms from './PatientSms'
+import { get, post, type Session, type User, type Role } from '../../api'
 import campus from './campus.jpg'
 import './login.css'
 
@@ -26,7 +27,7 @@ const accounts = [
   ['pharm1', '药师', Pill, 'PHARMACIST'],
   ['patient1', '患者', UsersRound, 'PATIENT'],
 ] as const
-type Mode = 'login' | 'signup' | 'reset'
+type Mode = 'login' | 'signup' | 'reset' | 'sms'
 
 export default function Login({ onLogin }: { onLogin: (user: User) => void }) {
   const [mode, setMode] = useState<Mode>('login')
@@ -37,6 +38,9 @@ export default function Login({ onLogin }: { onLogin: (user: User) => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [smsEnabled, setSmsEnabled] = useState(false)
+  const sms = mode === 'sms'
+  const phoneField = sms || mode === 'signup'
   const login = mode === 'login'
   const signup = mode === 'signup'
   const patient = role === 'PATIENT'
@@ -55,7 +59,23 @@ export default function Login({ onLogin }: { onLogin: (user: User) => void }) {
     setVisible(false)
     setError('')
     setNotice(message)
-    if (next === 'signup' && !/^1\d{10}$/.test(username)) setName('')
+    if (next === 'sms' && username === 'patient1') setName('13800000006')
+    else if ((next === 'signup' || next === 'sms') && !/^1\d{10}$/.test(username)) setName('')
+  }
+
+  async function forgot() {
+    setBusy(true)
+    try {
+      const options = await get<{ patientSms: boolean }>('/auth/reset-options')
+      setSmsEnabled(options.patientSms)
+      const staffAccount = accounts.some(([id, , , key]) => id === username && key !== 'PATIENT')
+      switchTo(options.patientSms && !staffAccount ? 'sms' : 'reset')
+    } catch {
+      setSmsEnabled(false)
+      switchTo('reset')
+    } finally {
+      setBusy(false)
+    }
   }
 
   async function submit(e: FormEvent<HTMLFormElement>) {
@@ -65,8 +85,8 @@ export default function Login({ onLogin }: { onLogin: (user: User) => void }) {
     setNotice('')
     const form = new FormData(e.currentTarget)
     const account = username.trim()
-    if (!account) return setError('请填写登录账号')
-    if (signup && !/^1[3-9]\d{9}$/.test(account)) return setError('请填写 11 位手机号码')
+    if (!account) return setError(phoneField ? '请填写手机号' : '请填写登录账号')
+    if (phoneField && !/^1[3-9]\d{9}$/.test(account)) return setError('请填写 11 位手机号码')
     if (!login && password !== form.get('confirm')) return setError('两次密码不一致，请重新确认')
     if (!login && (password.length < 8 || !password.trim()))
       return setError('密码至少 8 个字符，不能全为空格')
@@ -88,8 +108,18 @@ export default function Login({ onLogin }: { onLogin: (user: User) => void }) {
       }
       if (!login) {
         const code = String(form.get('code')).trim()
-        if (!code) return setError('请填写管理员提供的重置码')
-        await post('/auth/reset-password', { username: account, code, password })
+        if (sms) {
+          if (!/^\d{6}$/.test(code)) return setError('请输入 6 位短信验证码')
+          const result = await post<{ username: string }>('/auth/patient-sms/reset', {
+            phone: account,
+            code,
+            password,
+          })
+          setName(result.username)
+        } else {
+          if (!code) return setError('请填写管理员提供的重置码')
+          await post('/auth/reset-password', { username: account, code, password })
+        }
         switchTo('login', '密码已重置，原登录会话已失效。请使用新密码登录。')
         return
       }
@@ -176,27 +206,66 @@ export default function Login({ onLogin }: { onLogin: (user: User) => void }) {
                   </div>
                 </>
               )}
+              {smsEnabled && (sms || mode === 'reset') && (
+                <div className="reset-modes" role="group" aria-label="密码找回方式">
+                  <button
+                    type="button"
+                    aria-pressed={sms}
+                    onClick={() => {
+                      if (!sms) switchTo('sms')
+                    }}
+                  >
+                    患者短信验证
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={!sms}
+                    onClick={() => {
+                      if (sms) switchTo('reset')
+                    }}
+                  >
+                    管理员重置码
+                  </button>
+                </div>
+              )}
+              {sms && (
+                <p className="access-help reset-help">
+                  仅限患者自助找回。模拟短信会显示在此页面，手机不会收到真实短信。
+                </p>
+              )}
               {mode === 'reset' && (
                 <p className="access-help reset-help">
                   请先联系管理员核验身份，领取 15
                   分钟内有效的一次性重置码。管理员账号请联系系统维护人员。
                 </p>
               )}
-              <label htmlFor="username">{signup ? '手机号' : '登录账号'}</label>
+              <label htmlFor="username">
+                {sms ? '注册手机号' : signup ? '手机号' : '登录账号'}
+              </label>
               <div className="access-field">
-                {signup ? <Smartphone /> : <UserRound />}
+                {phoneField ? <Smartphone /> : <UserRound />}
                 <input
                   id="username"
                   autoComplete="username"
                   required
-                  type={signup ? 'tel' : 'text'}
-                  maxLength={signup ? 11 : 50}
-                  placeholder={signup ? '11 位演示手机号，作为登录账号' : '注册手机号或原有账号'}
+                  type={phoneField ? 'tel' : 'text'}
+                  maxLength={phoneField ? 11 : 50}
+                  placeholder={
+                    sms
+                      ? '请输入患者账号绑定的手机号'
+                      : signup
+                        ? '11 位演示手机号，作为登录账号'
+                        : '注册手机号或原有账号'
+                  }
                   value={username}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => {
+                    setName(e.target.value)
+                    setError('')
+                  }}
                 />
               </div>
               {signup && <p className="access-help">仅作账号使用，不发送短信。</p>}
+              {sms && <PatientSms key={username} phone={username} lock={setBusy} fail={setError} />}
               {mode === 'reset' && (
                 <>
                   <label htmlFor="code">重置码</label>
@@ -216,7 +285,7 @@ export default function Login({ onLogin }: { onLogin: (user: User) => void }) {
               <div className="password-line">
                 <label htmlFor="password">{login ? '密码' : signup ? '设置密码' : '新密码'}</label>
                 {login && (
-                  <button className="access-link" type="button" onClick={() => switchTo('reset')}>
+                  <button className="access-link" type="button" onClick={forgot}>
                     忘记密码？
                   </button>
                 )}

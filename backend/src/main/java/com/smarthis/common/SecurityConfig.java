@@ -42,7 +42,7 @@ public class SecurityConfig {
                     var active =
                             db.sql(
                                             "select role from sys_user where id=? and enabled=1 and"
-                                                + " credential_version=?")
+                                                    + " credential_version=?")
                                     .param(Long.valueOf(jwt.getSubject()))
                                     .param((Number) jwt.getClaim("cv"))
                                     .query(String.class)
@@ -61,7 +61,12 @@ public class SecurityConfig {
                                                 "/api/v1/auth/login",
                                                 "/api/v1/auth/register",
                                                 "/api/v1/auth/signup",
-                                                "/api/v1/auth/reset-password")
+                                                "/api/v1/auth/reset-password",
+                                                "/api/v1/auth/patient-sms",
+                                                "/api/v1/auth/patient-sms/reset")
+                                        .permitAll()
+                                        .requestMatchers(
+                                                HttpMethod.GET, "/api/v1/auth/reset-options")
                                         .permitAll()
                                         .requestMatchers(
                                                 "/swagger-ui.html",

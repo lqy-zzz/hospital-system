@@ -1,7 +1,7 @@
 # SmartHIS 统一接口契约 (版本 v1.3)
 
 > 基础前缀：`/api/v1`  
-> 认证方式：`Authorization: Bearer <jwt_token>`（登录、注册、凭码重置密码、Swagger 与健康检查接口除外）
+> 认证方式：`Authorization: Bearer <jwt_token>`（登录、注册、找回方式、模拟短信、凭码重置密码、Swagger 与健康检查接口除外）
 > 所有接口统一返回：
 ```json
 {
@@ -21,6 +21,9 @@
 | POST | `/api/v1/auth/login` | 登录并返回 JWT + 用户信息 | 公开 |
 | POST | `/api/v1/auth/register` | 患者自助注册 | 公开 |
 | POST | `/api/v1/auth/signup` | 手机号注册患者或提交员工申请 | 公开 |
+| GET | `/api/v1/auth/reset-options` | 查询 patientSms 是否可用 | 公开 |
+| POST | `/api/v1/auth/patient-sms` | 模拟发送患者找回密码验证码 | 本机演示 |
+| POST | `/api/v1/auth/patient-sms/reset` | 通过模拟短信修改患者密码 | 本机演示 |
 | POST | `/api/v1/auth/reset-password` | 使用一次性重置码更换密码 | 公开 |
 | POST | `/api/v1/admin/users/{id}/review` | 审核尚未启用的员工申请 | ADMIN |
 | POST | `/api/v1/admin/users/{id}/reset-code` | 核验身份后为非管理员签发单次重置码 | ADMIN |
@@ -40,6 +43,13 @@
 - 管理员向 `/admin/users/{id}/review` 提交 `{"approve":true,"deptId":1}`。系统只允许对应角色的开放门诊、收费、药房科室。提交 `{"approve":false}` 仅撤销待审申请，允许重新注册。状态冲突返回 409。
 - 管理员核验身份后调用 `/admin/users/{id}/reset-code`，仅面向已启用的非管理员。响应含 `code` 和 `expiresInMinutes`，有效期 15 分钟，重新签发立即覆盖旧码。数据库只保存摘要和失效时间。
 - 用户提交 `POST /auth/reset-password`，必填 `username`、`code` 和新密码 `password`。无效或过期统一返回 400。成功返回 true，原子消费重置码并递增凭据版本，旧令牌下次请求返回 401。
+
+### 1.2 本机患者模拟短信
+
+- 找回方式返回 `{ "patientSms": true }` 时显示患者短信入口。模拟短信只限独立本机演示，关闭时发码及重置接口都返回 403。开关和限制见[本地联调指南](QUICKSTART.md)。
+- 发码请求只传 `phone`。仅对 sys_user.phone 唯一匹配的已启用、非待审患者开放，档案中的联系电话不参与匹配。格式错误、号码不唯一或账号不符合条件均返回 400。
+- 成功返回 `demoCode`（6 位数字字符串）、`expiresInSeconds`（300）和 `resendAfterSeconds`（60）。冷却期重复申请返回 429，data 为剩余秒数。验证码只在服务进程内短期保留，重新发送覆盖上次验证码，重启失效。
+- 重置提交 `phone`、`code`、`password`。校验账号、凭据版本和有效期，密码规则同注册。错误 5 次作废，成功后原验证码、原登录会话和之前发放的管理员重置码失效。响应中的 `username` 用于回填登录框，不自动登录。与管理员重置码互不通用。
 
 ## 2 科室资源与并发挂号 (`熊爽` · `feat/xiongshuang-resource-reg`)
 | 方法 | 路径 | 说明 | 权限 |

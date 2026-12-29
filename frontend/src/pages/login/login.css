@@ -231,3 +231,58 @@
     font-size: 12px;
   }
 }
+
+.reset-modes {
+  display: flex;
+  border-bottom: 1px solid var(--line);
+}
+.reset-modes button {
+  flex: 1;
+  border-bottom: 3px solid transparent;
+  padding: 9px 4px;
+}
+.reset-modes button[aria-pressed='true'] {
+  color: var(--teal);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+.sms-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 108px;
+  gap: 8px;
+}
+.sms-send {
+  color: var(--main);
+  border: 1px solid var(--main);
+}
+.sms-send:hover:not(:disabled) {
+  background: var(--soft);
+}
+.sms-send:disabled {
+  opacity: 1;
+  color: var(--sub);
+  border-color: var(--line);
+}
+.sms-message {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.sms-message strong {
+  font-size: 19px;
+  letter-spacing: 2px;
+  user-select: all;
+}
+@media (max-width: 420px) {
+  .sms-message {
+    font-size: 12px;
+  }
+  .sms-line .access-field svg {
+    display: none;
+  }
+  .sms-line .access-field {
+    padding-inline: 8px;
+  }
+}

@@ -217,7 +217,7 @@ public class AuthServiceImpl implements AuthService {
         return profile == null ? null : profile.id;
     }
 
-    private static void checkPasswordLength(String password) {
+    static void checkPasswordLength(String password) {
         require(
                 password.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 72,
                 400,
