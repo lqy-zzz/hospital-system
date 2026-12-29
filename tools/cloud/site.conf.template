@@ -1,0 +1,32 @@
+# 在 http 块中引用。上线前替换 __DOMAIN__，部署证书并检查备案状态。
+limit_req_zone $binary_remote_addr zone=his_login:5m rate=30r/m;
+limit_req_zone $binary_remote_addr zone=his_traffic:5m rate=20r/s;
+server {
+    listen 443 ssl;
+    server_name __DOMAIN__;
+    if ($host != __DOMAIN__) { return 421; }
+    ssl_certificate /etc/letsencrypt/live/__DOMAIN__/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/__DOMAIN__/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    server_tokens off;
+    access_log off;
+    client_max_body_size 1m;
+    client_body_timeout 15s;
+    add_header X-Frame-Options DENY always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+    limit_req_status 429;
+    proxy_set_header Host $host;
+    proxy_set_header Origin $http_origin;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_connect_timeout 5s;
+    proxy_read_timeout 25s;
+    location ~ ^/(join$|api/v1/auth/(login|signup|patient-sms|reset-password)) {
+        limit_req zone=his_login burst=15 nodelay;
+        proxy_pass http://127.0.0.1:18790;
+    }
+    location / {
+        limit_req zone=his_traffic burst=100 nodelay;
+        proxy_pass http://127.0.0.1:18790;
+    }
+}

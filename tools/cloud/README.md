@@ -28,3 +28,22 @@ npm run dev -- --host 127.0.0.1 --port 15788 --strictPort
 
 - 数据文件位于 data/team.mv.db，单实例运行。停服后备份完整 data 目录并保护密钥。更新时仅替换程序包，保持工作目录不变。本包不会上传已有本地数据。请避免让团队同时在本地和云端分开录入资料。
 - 重新打包前在 backend 运行 Maven Wrapper 的 test 和 package，在 frontend 运行 npm run build。然后在仓库根目录运行 `python tools/cloud/package.py`。归档位于 .tools.local/SmartHIS-cloud.zip。
+
+## 备案期间的组内访问
+
+组长电脑运行 `node tools/cloud/wifi.mjs WLAN`。需要 Node.js 22 或 24、Java keytool、Windows OpenSSH、已构建的前端及本机已生成的 Wi-Fi 证书。此工具读取当前 Windows 用户的 `%LOCALAPPDATA%\SmartHIS\beijing\server-ip` 和 `known_hosts`。首次使用前通过阿里云管理控制台核对 SSH 主机公钥，专用登录密钥保存在用户目录下的 `.ssh\smarthis_beijing`。
+
+| 入口 | 用法 |
+| --- | --- |
+| 队友 | 组长将 `%LOCALAPPDATA%\SmartHIS\beijing\云端邀请.txt` 中的邀请链接和指纹私发给组员。同一 Wi-Fi 下使用浏览器打开。遇到自签名证书提示时先核对指纹，无法核对时停止访问。 |
+| 组长 | 在组长电脑打开 http://127.0.0.1:15788/ ，使用 admin 审核员工。需要查看初始密码时，在未共享屏幕的情况下使用 PowerShell 7 运行 `tools/cloud/查看云端管理密码.ps1`。 |
+| 数据 | 两个入口共用服务器的同一个持久化数据库。旧端口 15785 和 17443 指向另一套本地数据，请勿混用。 |
+
+临时入口只绑定 WLAN 的私有 IPv4 地址和 17444 端口，限制同一子网并检查邀请码。HTTPS 经 SSH 转发到云端团队网关。管理入口和 SSH 本机端口仅监听回环。组长电脑需保持开机、联网。无线网络的客户端隔离可能阻止其他电脑访问。若地址变动，检查证书和云端 HIS_ORIGIN 后再启动。程序拒绝不匹配的配置。
+
+## 公网启用条件
+
+1. 本人完成[网站 ICP 备案](https://help.aliyun.com/zh/icp-filing/basic-icp-service/getting-started/quick-start-for-icp-filing-for-personal-websites)，如实说明是限制组内访问的课程实训，仅使用虚构资料。按实际用途和主管部门要求核对主体、名称及所需材料。首次备案通过之前保持公网网站关闭。
+2. 审核通过后，按批准的域名配置 DNS 和正式 TLS 证书。在网站底部按要求展示真实备案号及查询链接。将 `site.conf.template` 中的 `__DOMAIN__` 替换为实际域名，核对证书路径，将配置放在 Nginx 的 http 上下文，禁用不需要的默认站点。只向团队网关转发请求。
+3. 在切换前备份数据，将服务的 HIS_ORIGIN 改为完整 HTTPS 地址，重启 SmartHIS。先检查 `nginx -t` 和本机 HTTPS 回源，再启用对外访问。切换后旧 Wi-Fi 邀请地址停止使用，重新生成正式域名邀请。验证无邀请码时不能访问 API、管理员无法从团队入口登录、员工需要审核、云端数据仍存在。
+4. 站点上线后组长通过上文 SSH 隧道单独访问管理端，不对公网开放管理、后端、数据库或开发服务器。备案后的其他手续按主管部门要求办理。
