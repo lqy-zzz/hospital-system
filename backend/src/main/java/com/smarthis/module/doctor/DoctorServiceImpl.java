@@ -77,8 +77,12 @@ public class DoctorServiceImpl implements DoctorService {
                 regs.selectCount(today().eq("status", "COMPLETED")),
                 regs.selectCount(waiting()),
                 db.sql(
-                                "select coalesce(sum(remain_quota),0) from doctor_schedule where"
-                                    + " doctor_id=? and work_date=CURRENT_DATE and status='OPEN'")
+                                """
+                                select coalesce(sum(s.remain_quota),0) from doctor_schedule s
+                                join department d on d.id=s.dept_id and d.enabled=1
+                                join sys_user u on u.id=s.doctor_id and u.dept_id=d.id
+                                where s.doctor_id=? and s.work_date=CURRENT_DATE and s.status='OPEN'
+                                """)
                         .param(Actor.id())
                         .query(Integer.class)
                         .single());

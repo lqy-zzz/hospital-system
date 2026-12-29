@@ -135,6 +135,7 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
   const initialDate = localToday()
 
   const [departments, setDepartments] = useState<Dept[]>([])
+  const [daySlots, setDaySlots] = useState<Slot[]>()
   const [schedules, setSchedules] = useState<Slot[]>()
   const [scheduleError, setScheduleError] = useState('')
   const scheduleRequest = useRef(0)
@@ -177,6 +178,7 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
 
   async function loadSchedules(nextDate = date, nextDept = deptId) {
     const request = ++scheduleRequest.current
+    setDaySlots(undefined)
     setSchedules(undefined)
     setScheduleError('')
     if (!nextDate) {
@@ -187,7 +189,14 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
     if (nextDept != null) params.set('deptId', String(nextDept))
     let list: Slot[]
     try {
-      list = await get<Slot[]>(`/schedules?${params.toString()}`)
+      const filtered = get<Slot[]>('/schedules?' + params.toString())
+      const [slots, all] = await Promise.all([
+        filtered,
+        nextDept == null ? filtered : get<Slot[]>('/schedules?date=' + nextDate),
+      ])
+      if (request !== scheduleRequest.current) return
+      setDaySlots(all)
+      list = slots
     } catch (e) {
       if (request === scheduleRequest.current) setScheduleError(messageOf(e))
       return
@@ -478,11 +487,13 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
             <CalendarDays />
             门诊挂号
           </h2>
-          <span className="hint">选择科室筛选下方排班，再选择医生和时段挂号</span>
+          <span className="hint">{date || '请选择日期'} · 选择科室查看排班和余号</span>
         </div>
         <div className="dept-choices">
           {outpatientDepts.map((d) => {
             const active = deptId === d.id
+            const slots = daySlots?.filter((s) => s.deptId === d.id && s.status !== 'CLOSED')
+            const left = slots?.reduce((n, s) => n + s.remainQuota, 0)
             return (
               <button
                 key={d.id}
@@ -492,14 +503,24 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                 onClick={() => void selectDept(active ? null : d.id)}
               >
                 <DepartmentInfo dept={d} />
-                <span className="dept-action">{active ? '取消筛选' : '筛选排班'}</span>
+                <span className="dept-action">
+                  {active
+                    ? '取消筛选'
+                    : !slots
+                      ? '查看排班'
+                      : !slots.length
+                        ? '暂无号源'
+                        : left
+                          ? '余 ' + left + ' 号'
+                          : '已约满'}
+                </span>
               </button>
             )
           })}
           {!loading && !outpatientDepts.length && <p className="hint">暂无开放的门诊科室</p>}
         </div>
         {services.length > 0 && (
-          <details className="dept-services" open>
+          <details className="dept-services">
             <summary>
               检查、取药与缴费排队<span>无需挂号</span>
             </summary>
@@ -720,7 +741,7 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
               {!loading && schedules?.length === 0 && (
                 <div className="empty">
                   <CalendarDays size={34} />
-                  所选日期与科室暂无开放排班
+                  暂无号源，请选择其他日期或门诊
                 </div>
               )}
               {schedules?.map((slot) => {
@@ -813,109 +834,116 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
             <section className="panel">
               <h2>
                 <Plus />
-                管理员新增排班
+                医生智能排班
               </h2>
               <p className="hint mt-2">
-                医生须与所选门诊科室一致；同一医生同日同时段不可重复排班。
+                系统在医生审核通过后自动放号，每天零点补齐未来 7 天。可在「系统管理 →
+                门诊管理」查看或补排。
               </p>
-              <div className="grid sm:grid-cols-2 gap-3 mt-4">
-                <label className="text-sm">
-                  门诊科室
-                  <select
-                    className="control w-full mt-1"
-                    aria-label="新增排班科室"
-                    value={form.deptId}
-                    onChange={(e) => setForm({ ...form, deptId: e.target.value, doctorId: '' })}
-                  >
-                    <option value="">请选择科室</option>
-                    {outpatientDepts.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name}
+              <details className="mt-4">
+                <summary className="cursor-pointer">手动加班与额外号源</summary>
+                <div className="grid sm:grid-cols-2 gap-3 mt-4">
+                  <label className="text-sm">
+                    门诊科室
+                    <select
+                      className="control w-full mt-1"
+                      aria-label="新增排班科室"
+                      value={form.deptId}
+                      onChange={(e) => setForm({ ...form, deptId: e.target.value, doctorId: '' })}
+                    >
+                      <option value="">请选择科室</option>
+                      {outpatientDepts.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="text-sm">
+                    出诊医生
+                    <select
+                      className="control w-full mt-1"
+                      aria-label="新增排班医生"
+                      value={form.doctorId}
+                      onChange={(e) => setForm({ ...form, doctorId: e.target.value })}
+                    >
+                      <option value="">
+                        {!loading && form.deptId && !doctorOptions.length
+                          ? '暂无可选医生，请先审核该科室的医生账号'
+                          : '请选择医生'}
                       </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="text-sm">
-                  出诊医生
-                  <select
-                    className="control w-full mt-1"
-                    aria-label="新增排班医生"
-                    value={form.doctorId}
-                    onChange={(e) => setForm({ ...form, doctorId: e.target.value })}
-                  >
-                    <option value="">
-                      {!loading && form.deptId && !doctorOptions.length
-                        ? '暂无可选医生，请先审核该科室的医生账号'
-                        : '请选择医生'}
-                    </option>
-                    {doctorOptions.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.realName}（#{s.id}）
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="text-sm">
-                  出诊日期
-                  <input
-                    type="date"
-                    className="control w-full mt-1"
-                    aria-label="新增排班日期"
-                    value={form.workDate}
-                    onChange={(e) => setForm({ ...form, workDate: e.target.value })}
-                  />
-                </label>
-                <label className="text-sm">
-                  时段
-                  <select
-                    className="control w-full mt-1"
-                    aria-label="新增排班时段"
-                    value={form.timeSlot}
-                    onChange={(e) => setForm({ ...form, timeSlot: e.target.value })}
-                  >
-                    {Object.entries(slotNames).map(([code, label]) => (
-                      <option key={code} value={code}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="text-sm">
-                  总号源
-                  <input
-                    type="number"
-                    min="1"
-                    max="10000"
-                    className="control w-full mt-1"
-                    aria-label="总号源"
-                    value={form.totalQuota}
-                    onChange={(e) => setForm({ ...form, totalQuota: e.target.value })}
-                  />
-                </label>
-                <label className="text-sm">
-                  挂号费（元）
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    className="control w-full mt-1"
-                    aria-label="挂号费"
-                    value={form.regFee}
-                    onChange={(e) => setForm({ ...form, regFee: e.target.value })}
-                  />
-                </label>
-              </div>
-              <button
-                className="primary mt-4"
-                disabled={
-                  busy || loading || !form.deptId || !form.workDate ||
-                  !doctorOptions.some((doctor) => String(doctor.id) === form.doctorId)
-                }
-                onClick={() => void createSchedule()}
-              >
-                <Plus size={17} />
-                {busy ? '提交中…' : '创建排班与号源池'}
-              </button>
+                      {doctorOptions.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.realName}（#{s.id}）
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="text-sm">
+                    出诊日期
+                    <input
+                      type="date"
+                      className="control w-full mt-1"
+                      aria-label="新增排班日期"
+                      value={form.workDate}
+                      onChange={(e) => setForm({ ...form, workDate: e.target.value })}
+                    />
+                  </label>
+                  <label className="text-sm">
+                    时段
+                    <select
+                      className="control w-full mt-1"
+                      aria-label="新增排班时段"
+                      value={form.timeSlot}
+                      onChange={(e) => setForm({ ...form, timeSlot: e.target.value })}
+                    >
+                      {Object.entries(slotNames).map(([code, label]) => (
+                        <option key={code} value={code}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="text-sm">
+                    总号源
+                    <input
+                      type="number"
+                      min="1"
+                      max="10000"
+                      className="control w-full mt-1"
+                      aria-label="总号源"
+                      value={form.totalQuota}
+                      onChange={(e) => setForm({ ...form, totalQuota: e.target.value })}
+                    />
+                  </label>
+                  <label className="text-sm">
+                    挂号费（元）
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      className="control w-full mt-1"
+                      aria-label="挂号费"
+                      value={form.regFee}
+                      onChange={(e) => setForm({ ...form, regFee: e.target.value })}
+                    />
+                  </label>
+                </div>
+                <button
+                  className="primary mt-4"
+                  disabled={
+                    busy ||
+                    loading ||
+                    !form.deptId ||
+                    !form.workDate ||
+                    !doctorOptions.some((doctor) => String(doctor.id) === form.doctorId)
+                  }
+                  onClick={() => void createSchedule()}
+                >
+                  <Plus size={17} />
+                  {busy ? '提交中…' : '创建排班与号源池'}
+                </button>
+              </details>
             </section>
           )}
         </div>

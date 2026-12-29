@@ -12,7 +12,28 @@ import org.springframework.web.bind.annotation.*;
 public class ResourceController {
     private final ResourceService service;
 
-    public ResourceController(ResourceService service) {
+    private final RosterService roster;
+
+    @GetMapping("/doctor/roster")
+    @PreAuthorize("hasRole('DOCTOR')")
+    public Result<?> duties() {
+        return Result.ok(roster.duties(Actor.id()));
+    }
+
+    @GetMapping("/admin/roster")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Result<?> staffing() {
+        return Result.ok(roster.staffing());
+    }
+
+    @PostMapping("/admin/roster")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Result<?> fill() {
+        return Result.ok(roster.fill());
+    }
+
+    public ResourceController(ResourceService service, RosterService roster) {
+        this.roster = roster;
         this.service = service;
     }
 

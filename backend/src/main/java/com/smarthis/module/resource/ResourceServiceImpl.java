@@ -19,15 +19,27 @@ import java.util.*;
 public class ResourceServiceImpl implements ResourceService {
     private final DepartmentMapper departments;
     private final DoctorScheduleMapper slots;
+    private final RosterService roster;
+    private final org.springframework.jdbc.core.simple.JdbcClient db;
     private final com.smarthis.module.auth.SysUserMapper users;
 
     public ResourceServiceImpl(
             DepartmentMapper departments,
             DoctorScheduleMapper slots,
-            com.smarthis.module.auth.SysUserMapper users) {
+            com.smarthis.module.auth.SysUserMapper users,
+            RosterService roster,
+            org.springframework.jdbc.core.simple.JdbcClient db) {
+        this.roster = roster;
+        this.db = db;
         this.departments = departments;
         this.slots = slots;
         this.users = users;
+    }
+
+    private Department lock(long id) {
+        return found(
+                departments.selectOne(
+                        new QueryWrapper<Department>().eq("id", id).last("for update")));
     }
 
     @Override
@@ -50,13 +62,49 @@ public class ResourceServiceImpl implements ResourceService {
                     400,
                     "楼栋名称需为 1 至 30 个字符");
         }
-        if ("OUTPATIENT".equals(input.deptType) && input.id == null) {
+        boolean resume = false;
+        if (input.id != null) {
+            var current = lock(input.id);
+            require(
+                    Objects.equals(current.deptType, input.deptType)
+                            && (input.code == null || current.code.equals(input.code)),
+                    400,
+                    "不能更改科室类别或编码");
+            input.code = current.code;
+            if ("OUTPATIENT".equals(current.deptType)) {
+                resume = !current.enabled && Boolean.TRUE.equals(input.enabled);
+                if (current.enabled && Boolean.FALSE.equals(input.enabled)) {
+                    db.sql(
+                                    "select id from doctor_schedule where dept_id=? and"
+                                            + " work_date>=current_date for update")
+                            .param(input.id)
+                            .query(Long.class)
+                            .list();
+                    require(
+                            db.sql(
+                                            """
+select id from registration where dept_id=? and status in ('WAITING','IN_CONSULT')
+limit 1 for update
+""")
+                                    .param(input.id)
+                                    .query(Long.class)
+                                    .optional()
+                                    .isEmpty(),
+                            409,
+                            "该门诊仍有候诊或接诊中的患者，请先完成接诊或处理退号");
+                }
+            }
+        }
+        if ("OUTPATIENT".equals(input.deptType)) {
             require(
                     input.floorNo == null || input.floorNo >= 1 && input.floorNo <= 99,
                     400,
                     "门诊楼层需在 1 至 99 之间");
             require(
-                    departments.selectCount(new QueryWrapper<Department>().eq("name", input.name))
+                    departments.selectCount(
+                                    new QueryWrapper<Department>()
+                                            .eq("name", input.name)
+                                            .ne(input.id != null, "id", input.id))
                             == 0,
                     409,
                     "已有同名科室，请核对门诊名称");
@@ -100,6 +148,7 @@ public class ResourceServiceImpl implements ResourceService {
         input.createdAt = null;
         if (input.id == null) departments.insert(input);
         else changed(departments.updateById(input));
+        if (resume) roster.fill(input.id, LocalDate.now());
         return departments.selectById(input.id);
     }
 
@@ -113,10 +162,11 @@ public class ResourceServiceImpl implements ResourceService {
                                 .inSql(
                                         "dept_id",
                                         "select id from department where enabled=1 and"
-                                            + " dept_type='OUTPATIENT'")
+                                                + " dept_type='OUTPATIENT'")
                                 .exists(
-                                        "select 1 from sys_user u where u.id=doctor_schedule.doctor_id and"
-                                            + " u.enabled=1 and u.role='DOCTOR' and"
+                                        "select 1 from sys_user u where"
+                                            + " u.id=doctor_schedule.doctor_id and u.enabled=1 and"
+                                            + " u.role='DOCTOR' and"
                                             + " u.dept_id=doctor_schedule.dept_id")
                                 .orderByAsc("id"));
         attachDoctorNames(list);
@@ -142,6 +192,7 @@ public class ResourceServiceImpl implements ResourceService {
     @Transactional(rollbackFor = Exception.class)
     public DoctorSchedule schedule(Slot input) {
         require(input.totalQuota() <= 10000, 400, "总号源需为 1–10000 的整数");
+        var department = lock(input.deptId());
         var doctor =
                 found(
                         users.selectOne(
@@ -154,7 +205,6 @@ public class ResourceServiceImpl implements ResourceService {
                         && Objects.equals(doctor.deptId, input.deptId()),
                 400,
                 "医生与科室不匹配");
-        var department = found(departments.selectById(input.deptId()));
         require(department.enabled && "OUTPATIENT".equals(department.deptType), 409, "请选择开放的门诊科室");
         require(
                 slots.selectCount(

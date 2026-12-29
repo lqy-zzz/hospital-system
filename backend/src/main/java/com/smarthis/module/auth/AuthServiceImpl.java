@@ -5,6 +5,7 @@ import static com.smarthis.common.BusinessException.*;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.smarthis.common.*;
 import com.smarthis.module.patient.*;
+import com.smarthis.module.resource.RosterService;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -19,6 +20,7 @@ import java.util.*;
 @Service
 public class AuthServiceImpl implements AuthService {
     private final SysUserMapper users;
+    private final RosterService roster;
     private final PatientProfileMapper patients;
     private final org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder passwords;
     private final JwtService jwt;
@@ -37,7 +39,8 @@ public class AuthServiceImpl implements AuthService {
             org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder passwords,
             JwtService jwt,
             JdbcClient db,
-            PatientSmsService sms) {
+            PatientSmsService sms, RosterService roster) {
+        this.roster = roster;
         this.sms = sms;
         this.db = db;
         this.users = users;
@@ -148,6 +151,7 @@ public class AuthServiceImpl implements AuthService {
                         .param(id)
                         .param(user.role)
                         .update());
+        if ("DOCTOR".equals(user.role)) roster.fill(input.deptId(), java.time.LocalDate.now());
     }
 
     private QueryWrapper<SysUser> accounts() {

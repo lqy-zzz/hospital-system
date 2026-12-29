@@ -398,7 +398,7 @@
 
 .ana-heatmap {
   display: grid;
-  grid-template-columns: 58px repeat(8, minmax(46px, 1fr));
+  grid-template-columns: 58px repeat(var(--units), minmax(68px, 1fr));
   gap: 4px;
   overflow-x: auto;
   margin-top: 4px;

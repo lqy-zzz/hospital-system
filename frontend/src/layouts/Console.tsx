@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import ClinicManagement, { type Unit } from './ClinicManagement'
 import { Plus } from 'lucide-react'
 import { get, post, type User, type Patient } from '../api'
 import { chart } from './navigation'
@@ -63,7 +64,7 @@ export const roles = {
   PATIENT: '患者',
 }
 type ManagedUser = User & { enabled: boolean; pendingReview: boolean; deptId: number | null }
-type Unit = { id: number; name: string; deptType: string; enabled: boolean }
+
 const unitTypes: Partial<Record<User['role'], string>> = {
   DOCTOR: 'OUTPATIENT',
   PHARMACIST: 'PHARMACY',
@@ -153,7 +154,10 @@ function AccountAction({
           </>
         ) : pending ? (
           <>
-            <p className="hint my-3">请当面核实员工身份、手机号及岗位后分配科室。</p>
+            <p className="hint my-3">
+              请当面核实员工身份、手机号及岗位后分配科室。
+              {user.role === 'DOCTOR' && '审核通过后，系统会自动安排未来 7 天的出诊班次。'}
+            </p>
             <label>
               所属科室
               <select
@@ -221,7 +225,15 @@ function AccountAction({
     </dialog>
   )
 }
-function NewClinic({ close, onCreated }: { close: () => void; onCreated: (unit: Unit) => void }) {
+function ClinicForm({
+  current,
+  close,
+  onCreated,
+}: {
+  current?: Unit
+  close: () => void
+  onCreated: (unit: Unit) => void
+}) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -240,6 +252,7 @@ function NewClinic({ close, onCreated }: { close: () => void; onCreated: (unit: 
     setError('')
     try {
       const unit = await post<Unit>('/departments', {
+        id: current?.id,
         name,
         building,
         deptType: 'OUTPATIENT',
@@ -265,15 +278,18 @@ function NewClinic({ close, onCreated }: { close: () => void; onCreated: (unit: 
       }}
     >
       <form onSubmit={create}>
-        <h2 id="new-clinic-title">新增门诊</h2>
+        <h2 id="new-clinic-title">{current ? '编辑门诊' : '新增门诊'}</h2>
         <p className="hint my-3">
-          创建后可在医生审核时分配此门诊。安排医生出诊并放号后，患者即可挂号。
+          {current
+            ? '调整平均接诊时长仅影响之后新排的班次。'
+            : '创建后即可分配医生，审核通过后系统自动排班放号。'}
         </p>
         <fieldset className="grid min-w-0 gap-4" disabled={busy}>
           <label>
             门诊名称
             <input
               name="name"
+              defaultValue={current?.name}
               className="entry mt-1"
               required
               maxLength={60}
@@ -287,7 +303,7 @@ function NewClinic({ close, onCreated }: { close: () => void; onCreated: (unit: 
               className="entry mt-1"
               required
               maxLength={30}
-              defaultValue="门诊楼"
+              defaultValue={current?.building ?? '门诊楼'}
             />
           </label>
           <div className="grid grid-cols-2 gap-4">
@@ -300,7 +316,7 @@ function NewClinic({ close, onCreated }: { close: () => void; onCreated: (unit: 
                 required
                 min={1}
                 max={99}
-                defaultValue={1}
+                defaultValue={current?.floorNo ?? 1}
               />
             </label>
             <label>
@@ -312,7 +328,7 @@ function NewClinic({ close, onCreated }: { close: () => void; onCreated: (unit: 
                 required
                 min={1}
                 max={10}
-                defaultValue={1}
+                defaultValue={current?.zoneIndex ?? 1}
               />
             </label>
           </div>
@@ -325,7 +341,7 @@ function NewClinic({ close, onCreated }: { close: () => void; onCreated: (unit: 
               min={1}
               max={1440}
               required
-              defaultValue={10}
+              defaultValue={current?.avgServiceMinutes ?? 10}
             />
           </label>
           {error && <p role="alert">{error}</p>}
@@ -334,7 +350,7 @@ function NewClinic({ close, onCreated }: { close: () => void; onCreated: (unit: 
               取消
             </button>
             <button type="submit" className="solid">
-              {busy ? '正在创建…' : '创建门诊'}
+              {busy ? '正在保存…' : current ? '保存修改' : '创建门诊'}
             </button>
           </div>
         </fieldset>
@@ -345,6 +361,13 @@ function NewClinic({ close, onCreated }: { close: () => void; onCreated: (unit: 
 
 export function Administration() {
   const [adding, setAdding] = useState(false)
+  const [editing, edit] = useState<Unit>()
+  const [manage, showClinics] = useState(false)
+  function refresh(message: string) {
+    notify(message)
+    reload((n) => n + 1)
+    window.dispatchEvent(new Event('his:departments'))
+  }
   const [rows, setRows] = useState<ManagedUser[]>([]),
     [units, setUnits] = useState<Unit[]>([]),
     [selected, select] = useState<{ user: ManagedUser; deleting: boolean } | null>(null),
@@ -393,105 +416,137 @@ export function Administration() {
           新增门诊
         </button>
       </div>
-      {adding && (
-        <NewClinic
-          close={() => setAdding(false)}
-          onCreated={(unit) => {
-            setAdding(false)
-            setUnits((list) => [...list.filter((item) => item.id !== unit.id), unit])
-            notify(`已创建「${unit.name}」，审核医生时可在所属科室中选择。`)
-            reload((n) => n + 1)
-            window.dispatchEvent(new Event('his:departments'))
+      <div className="actions mt-4">
+        <button
+          className={manage ? 'outline-btn' : 'solid'}
+          aria-pressed={!manage}
+          onClick={() => {
+            showClinics(false)
+            notify('')
           }}
-        />
-      )}
-      <div className="actions">
-        <p className="hint">员工通过身份审核后方可登录。发放重置码前请核对账号和姓名。</p>
-        <button className="textlink" onClick={() => reload((n) => n + 1)}>
-          刷新列表
+        >
+          账号管理
+        </button>
+        <button
+          className={manage ? 'solid' : 'outline-btn'}
+          aria-pressed={manage}
+          onClick={() => {
+            showClinics(true)
+            notify('')
+            reload((n) => n + 1)
+          }}
+        >
+          门诊管理
         </button>
       </div>
-      {selected && (
-        <AccountAction
-          user={selected.user}
-          deleting={selected.deleting}
-          units={units}
-          close={() => select(null)}
-          refresh={() => {
-            if (selected.deleting) {
-              setRows((list) => list.filter((r) => r.id !== selected.user.id))
-              notify('账号已删除，历史业务记录已保留。')
-            }
-            reload((n) => n + 1)
+      {(adding || editing) && (
+        <ClinicForm
+          current={editing}
+          close={() => {
+            setAdding(false)
+            edit(undefined)
+          }}
+          onCreated={(unit) => {
+            setAdding(false)
+            edit(undefined)
+            refresh((editing ? '已更新' : '已创建') + '「' + unit.name + '」')
           }}
         />
       )}
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
-      <div className="overflow-x-auto">
-        <table className="clinical-table">
-          <thead>
-            <tr>
-              <th>账号</th>
-              <th>姓名</th>
-              <th>角色</th>
-              <th>所属科室</th>
-              <th>状态</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.id}>
-                <td>{r.username}</td>
-                <td>{r.realName}</td>
-                <td>{roles[r.role]}</td>
-                <td>{units.find((u) => u.id === r.deptId)?.name ?? '—'}</td>
-                <td>{r.pendingReview ? '待审核' : r.enabled ? '已启用' : '已停用'}</td>
-                <td>
-                  {r.role !== 'ADMIN' ? (
-                    <div className="actions">
-                      {(r.pendingReview || r.enabled) && (
-                        <button
-                          className="textlink"
-                          onClick={() => {
-                            notify('')
-                            select({ user: r, deleting: false })
-                          }}
-                        >
-                          {r.pendingReview ? '审核申请' : '发放重置码'}
-                        </button>
+      {manage ? (
+        <ClinicManagement units={units} edit={edit} refresh={refresh} />
+      ) : (
+        <>
+          <div className="actions">
+            <p className="hint">员工通过身份审核后方可登录。发放重置码前请核对账号和姓名。</p>
+            <button className="textlink" onClick={() => reload((n) => n + 1)}>
+              刷新列表
+            </button>
+          </div>
+          {selected && (
+            <AccountAction
+              user={selected.user}
+              deleting={selected.deleting}
+              units={units}
+              close={() => select(null)}
+              refresh={() => {
+                if (selected.deleting) {
+                  setRows((list) => list.filter((r) => r.id !== selected.user.id))
+                  notify('账号已删除，历史业务记录已保留。')
+                }
+                reload((n) => n + 1)
+              }}
+            />
+          )}
+
+          <div className="overflow-x-auto">
+            <table className="clinical-table">
+              <thead>
+                <tr>
+                  <th>账号</th>
+                  <th>姓名</th>
+                  <th>角色</th>
+                  <th>所属科室</th>
+                  <th>状态</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.id}>
+                    <td>{r.username}</td>
+                    <td>{r.realName}</td>
+                    <td>{roles[r.role]}</td>
+                    <td>{units.find((u) => u.id === r.deptId)?.name ?? '—'}</td>
+                    <td>{r.pendingReview ? '待审核' : r.enabled ? '已启用' : '已停用'}</td>
+                    <td>
+                      {r.role !== 'ADMIN' ? (
+                        <div className="actions">
+                          {(r.pendingReview || r.enabled) && (
+                            <button
+                              className="textlink"
+                              onClick={() => {
+                                notify('')
+                                select({ user: r, deleting: false })
+                              }}
+                            >
+                              {r.pendingReview ? '审核申请' : '发放重置码'}
+                            </button>
+                          )}
+                          {!r.pendingReview && (
+                            <button
+                              className="textlink delete-account"
+                              onClick={() => {
+                                notify('')
+                                select({ user: r, deleting: true })
+                              }}
+                            >
+                              删除账号
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        '—'
                       )}
-                      {!r.pendingReview && (
-                        <button
-                          className="textlink delete-account"
-                          onClick={() => {
-                            notify('')
-                            select({ user: r, deleting: true })
-                          }}
-                        >
-                          删除账号
-                        </button>
-                      )}
-                    </div>
-                  ) : (
-                    '—'
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <div className="actions">
-        <button disabled={page <= 1} onClick={() => turn(page - 1)}>
-          上一页
-        </button>
-        第 {page} 页，共 {total} 个账号
-        <button disabled={page * 20 >= total} onClick={() => turn(page + 1)}>
-          下一页
-        </button>
-      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="actions">
+            <button disabled={page <= 1} onClick={() => turn(page - 1)}>
+              上一页
+            </button>
+            第 {page} 页，共 {total} 个账号
+            <button disabled={page * 20 >= total} onClick={() => turn(page + 1)}>
+              下一页
+            </button>
+          </div>
+        </>
+      )}
     </section>
   )
 }

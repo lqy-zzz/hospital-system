@@ -35,9 +35,9 @@ def exercise(page, title, role):
     if title == "挂号与排班":
         with page.expect_response("**/schedules?*deptId=2"):
             page.get_by_label("门诊科室筛选").select_option("2")
-        expect(main.locator("article").first).to_contain_text("心内科门诊")
+        expect(main.locator("article").first).to_contain_text("心血管内科")
         button(page, "重置筛选").click()
-        expect(main.locator("article").first).to_contain_text("呼吸与全科门诊")
+        expect(main.locator("article").first).to_contain_text("呼吸内科")
         expect(page.get_by_label("新增排班医生")).to_have_count(int(role == "管理员"))
     elif title == "我的档案":
         button(page, "重新核对绑定").click()
@@ -52,6 +52,10 @@ def exercise(page, title, role):
             expect(main).not_to_contain_text("历史就诊归档")
     elif title == "门诊服务队列":
         button(page, "刷新队列").click()
+        roster = main.get_by_text("我的排班 · 未来 7 天")
+        roster.click()
+        expect(main.locator("details[open] table")).to_contain_text("呼吸内科")
+        roster.click()
         page.get_by_label("筛选优先级").select_option(label="紧急")
         page.get_by_label("筛选优先级").select_option("")
         main.get_by_placeholder("搜索患者姓名").fill("不存在的患者")

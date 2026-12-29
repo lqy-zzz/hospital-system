@@ -29,6 +29,73 @@ export function Risk({ tags }: { tags?: string | null }) {
     </span>
   )
 }
+type Duty = {
+  date: string
+  shift: 'AM' | 'PM' | 'NIGHT'
+  clinic: string
+  remaining: number
+  total: number
+}
+
+function MyRoster() {
+  const [rows, setRows] = useState<Duty[]>()
+  const [error, fail] = useState('')
+  const [open, toggle] = useState(false)
+  useEffect(() => {
+    if (!open) return
+    let live = true
+    fail('')
+    setRows(undefined)
+    get<Duty[]>('/doctor/roster')
+      .then((data) => {
+        if (live) setRows(data)
+      })
+      .catch((e) => {
+        if (live) fail(e.message)
+      })
+    return () => {
+      live = false
+    }
+  }, [open])
+
+  return (
+    <details className="panel mb-4" onToggle={(e) => toggle(e.currentTarget.open)}>
+      <summary className="cursor-pointer font-semibold">我的排班 · 未来 7 天</summary>
+      {error ? (
+        <p role="alert">{error}</p>
+      ) : !rows ? (
+        <p>正在读取班表…</p>
+      ) : !rows.length ? (
+        <p className="hint">未来 7 天暂无出诊安排</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="clinical-table">
+            <thead>
+              <tr>
+                <th>日期</th>
+                <th>时段</th>
+                <th>门诊</th>
+                <th>剩余 / 总号源</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.date + r.shift}>
+                  <td>{r.date}</td>
+                  <td>{{ AM: '上午', PM: '下午', NIGHT: '夜诊' }[r.shift]}</td>
+                  <td>{r.clinic}</td>
+                  <td>
+                    {r.remaining} / {r.total}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </details>
+  )
+}
 type Finished = Pick<
   DoctorQueueItem,
   'id' | 'patientId' | 'patientName' | 'queueNumber' | 'deptId'
@@ -134,6 +201,7 @@ export default function Queue({
           刷新队列
         </button>
       </div>
+      <MyRoster />
       <div className="tabbar">
         {['诊室总览', '候诊与接诊队列'].map((label, i) => (
           <button key={label} aria-pressed={overview === (i === 0)} onClick={() => toggle(i === 0)}>
