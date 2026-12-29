@@ -129,9 +129,15 @@ export default function Login({ onLogin }: { onLogin: (user: User) => void }) {
       </header>
       <div className="access-wrap">
         <div className="access-panel">
-          <div className="campus">
+          <a
+            className="campus"
+            href="https://commons.wikimedia.org/wiki/File:深圳大学总医院2022.jpg"
+            title="深圳大学总医院 · Iswzo · CC BY-SA 4.0（查看图片来源与许可）"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
             <img className="hospital" src={campus} alt="深圳大学总医院门诊楼与院区入口实景" />
-          </div>
+          </a>
           <form key={mode} className="access-form" onSubmit={submit}>
             <fieldset disabled={busy}>
               <div className="access-title">
@@ -295,27 +301,6 @@ export default function Login({ onLogin }: { onLogin: (user: User) => void }) {
             </fieldset>
           </form>
         </div>
-        <footer className="access-note">
-          <p>
-            实景配图 ·{' '}
-            <a
-              href="https://commons.wikimedia.org/wiki/File:深圳大学总医院2022.jpg"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              深圳大学总医院 · Iswzo
-            </a>{' '}
-            ·{' '}
-            <a
-              href="https://creativecommons.org/licenses/by-sa/4.0/"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              CC BY-SA 4.0
-            </a>
-          </p>
-          <p>仅供本地实训，请勿填写真实姓名、手机号或常用密码。</p>
-        </footer>
       </div>
     </main>
   )

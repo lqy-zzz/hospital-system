@@ -34,6 +34,7 @@
   border: 1px solid var(--line);
 }
 .campus {
+  display: block;
   position: relative;
 }
 .campus .hospital {
@@ -149,8 +150,7 @@
   background: #defbe6;
   border-color: var(--success);
 }
-.access-help,
-.access-note {
+.access-help {
   font-size: 13px;
   color: var(--sub);
   margin-top: 6px;
@@ -158,18 +158,6 @@
 .access-form .reset-help {
   background: var(--soft);
   border-color: var(--main);
-}
-.access-note {
-  display: flex;
-  justify-content: space-between;
-  gap: 6px 16px;
-  flex-wrap: wrap-reverse;
-  margin-top: 14px;
-  font-size: 12px;
-}
-.access-note a:hover {
-  color: var(--main);
-  text-decoration: underline;
 }
 .demo-roles {
   border-top: 1px solid var(--line);
@@ -238,10 +226,6 @@
   }
   .access-form {
     padding: 26px 20px;
-  }
-  .access-note {
-    justify-content: center;
-    text-align: center;
   }
   .access-field input {
     font-size: 16px;
