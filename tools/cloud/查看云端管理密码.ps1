@@ -13,8 +13,8 @@ Add-Type -AssemblyName PresentationFramework
 if ([System.Windows.MessageBox]::Show('即将显示管理员密码，请先关闭屏幕共享。继续吗？', 'SmartHIS', 'YesNo') -ne 'Yes') { return }
 try {
   $secret = ssh.exe @options "root@$address" 'cat /var/lib/smarthis/data/admin-password'
-  if ($LASTEXITCODE -ne 0 -or $secret -notmatch '^[A-Za-z0-9_-]{32}$') { throw 'Failed to read the admin password' }
-  [void][System.Windows.MessageBox]::Show("账号 admin`n初始密码 $secret`n仅限本机管理，请勿转发。", 'SmartHIS')
+  if ($LASTEXITCODE -ne 0 -or $secret -notmatch '^[A-Za-z0-9_-]{8,72}$') { throw 'Failed to read the admin password' }
+  [void][System.Windows.MessageBox]::Show("账号 admin`n当前密码 $secret`n仅限本机管理，请勿转发。", 'SmartHIS')
 } finally {
   Clear-Variable -Name secret -ErrorAction SilentlyContinue
 }

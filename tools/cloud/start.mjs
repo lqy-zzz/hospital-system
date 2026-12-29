@@ -19,19 +19,19 @@ const upstream = 'http://127.0.0.1:18789'
 // 工作目录是持久卷，发布新版本时不得将数据或密钥打入应用包。
 process.umask(0o077)
 await mkdir('data', { recursive: true, mode: 0o700 })
-async function secret(filename) {
+async function secret(filename, format) {
   try {
     await writeFile(filename, randomBytes(24).toString('base64url'), { flag: 'wx', mode: 0o600 })
   } catch (error) {
     if (error.code !== 'EEXIST') throw error
   }
   const value = (await readFile(filename, 'utf8')).trim()
-  if (!/^[A-Za-z0-9_-]{32}$/.test(value)) throw new Error('密钥文件无效 ' + filename)
+  if (!format.test(value)) throw new Error('密钥文件无效 ' + filename)
   return value
 }
 
-const invite = await secret('data/invite')
-const password = await secret('data/admin-password')
+const invite = await secret('data/invite', /^[A-Za-z0-9_-]{32}$/)
+const password = await secret('data/admin-password', /^[A-Za-z0-9_-]{8,72}$/)
 const api = spawn(
   'java',
   [
@@ -73,7 +73,7 @@ server.on('error', (error) => {
   stop()
 })
 try {
-  // 确认后端使用本机生成的管理员密码。已有旧库时拒绝启动对外入口，不改写账号。
+  // 核对持久卷中的管理员密码。校验失败不开放团队入口，不改写账号。
   let ready = false
   for (let attempt = 0; attempt < 90 && !stopping && api.exitCode === null; attempt++) {
     await delay(1000)
