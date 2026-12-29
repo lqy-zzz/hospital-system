@@ -61,6 +61,14 @@ public class AuthController {
         return Result.ok(true);
     }
 
+    @PostMapping("/admin/users/{id}/delete")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Result<?> deleteAccount(
+            @PathVariable long id, @Valid @RequestBody AuthService.DeleteAccount input) {
+        service.deleteAccount(id, input);
+        return Result.ok(true);
+    }
+
     @PostMapping("/admin/users/{id}/reset-code")
     @PreAuthorize("hasRole('ADMIN')")
     public Result<?> resetCode(@PathVariable long id) {

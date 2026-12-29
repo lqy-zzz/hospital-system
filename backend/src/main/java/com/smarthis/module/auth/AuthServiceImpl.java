@@ -26,6 +26,8 @@ public class AuthServiceImpl implements AuthService {
     private final PatientSmsService sms;
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final int RESET_MINUTES = 15;
+    // 删除登录凭据后保留原 ID 供历史业务引用。此标记不是有效的 BCrypt 值。
+    private static final String REMOVED = "!";
     private static final Map<String, String> STAFF =
             Map.of("DOCTOR", "OUTPATIENT", "CASHIER", "CASHIER", "PHARMACIST", "PHARMACY");
 
@@ -47,7 +49,7 @@ public class AuthServiceImpl implements AuthService {
     @Override
     public Login login(Credentials input) {
         checkPasswordLength(input.password());
-        var user = users.selectOne(new QueryWrapper<SysUser>().eq("username", input.username()));
+        var user = users.selectOne(accounts().eq("username", input.username()));
         require(
                 user != null && passwords.matches(input.password(), user.passwordHash),
                 401,
@@ -148,6 +150,57 @@ public class AuthServiceImpl implements AuthService {
                         .update());
     }
 
+    private QueryWrapper<SysUser> accounts() {
+        return new QueryWrapper<SysUser>().ne("password_hash", REMOVED);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteAccount(long id, DeleteAccount input) {
+        var user = found(users.selectOne(accounts().eq("id", id).last("for update")));
+        require(id != Actor.id() && !"ADMIN".equals(user.role), 403, "不能删除管理员或当前账号");
+        require(!user.pendingReview, 409, "请通过驳回申请处理待审核账号");
+        require(user.username.equals(input.username()), 409, "账号不匹配，请刷新列表后重新确认");
+        if ("DOCTOR".equals(user.role)) {
+            // 先锁定并关闭可用号源，若尚有患者则整笔回滚。
+            db.sql(
+                            """
+update doctor_schedule set status='CLOSED', version=version+1
+where doctor_id=? and work_date>=current_date and status in ('OPEN','FULL')
+""")
+                    .param(id)
+                    .update();
+            requireNoVisit("doctor_id=?", id);
+        } else if ("PATIENT".equals(user.role)) {
+            requireNoVisit("patient_id in (select id from patient_profile where user_id=?)", id);
+        }
+        changed(
+                db.sql(
+                                """
+update sys_user set enabled=0, username=?, phone=null, password_hash=?,
+  credential_version=credential_version+1, reset_code_hash=null,
+  reset_expires_at=null, on_duty_status='OFF_DUTY'
+where id=? and role<>'ADMIN' and pending_review=0
+""")
+                        .params("deleted-" + UUID.randomUUID(), REMOVED, id)
+                        .update());
+    }
+
+    private void requireNoVisit(String condition, long id) {
+        require(
+                db.sql(
+                                "select id from registration where "
+                                        + condition
+                                        + " and status in ('WAITING','IN_CONSULT') limit 1 for"
+                                        + " update")
+                        .param(id)
+                        .query(Long.class)
+                        .optional()
+                        .isEmpty(),
+                409,
+                "还有候诊或接诊中的挂号，请先退号或完成接诊");
+    }
+
     private static String digest(String code) {
         try {
             return HexFormat.of()
@@ -215,9 +268,9 @@ public class AuthServiceImpl implements AuthService {
     public Page list(int page, int size) {
         require(page > 0 && size > 0 && size <= 100, 400, "分页参数错误");
         return new Page(
-                users.selectCount(null),
+                users.selectCount(accounts()),
                 users.selectList(
-                        new QueryWrapper<SysUser>()
+                        accounts()
                                 .orderByAsc("id")
                                 .last("limit " + size + " offset " + (page - 1L) * size)));
     }

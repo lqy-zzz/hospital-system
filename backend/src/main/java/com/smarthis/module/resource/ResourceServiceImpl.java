@@ -4,6 +4,7 @@ import static com.smarthis.common.BusinessException.*;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.smarthis.common.*;
+import com.smarthis.module.auth.SysUser;
 
 import jakarta.validation.constraints.*;
 
@@ -106,7 +107,12 @@ public class ResourceServiceImpl implements ResourceService {
     @Transactional(rollbackFor = Exception.class)
     public DoctorSchedule schedule(Slot input) {
         require(input.totalQuota() <= 10000, 400, "总号源需为 1–10000 的整数");
-        var doctor = found(users.selectById(input.doctorId()));
+        var doctor =
+                found(
+                        users.selectOne(
+                                new QueryWrapper<SysUser>()
+                                        .eq("id", input.doctorId())
+                                        .last("for update")));
         require(
                 "DOCTOR".equals(doctor.role)
                         && doctor.enabled

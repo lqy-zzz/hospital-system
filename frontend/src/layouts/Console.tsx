@@ -71,17 +71,20 @@ const unitTypes: Partial<Record<User['role'], string>> = {
 
 function AccountAction({
   user,
+  deleting,
   units,
   close,
   refresh,
 }: {
   user: ManagedUser
+  deleting: boolean
   units: Unit[]
   close: () => void
   refresh: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [unit, setUnit] = useState('')
+  const [confirmation, confirm] = useState('')
   const [code, show] = useState<{ code: string; expiresInMinutes: number } | null>(null)
   const [error, fail] = useState('')
   const [busy, lock] = useState(false)
@@ -96,7 +99,11 @@ function AccountAction({
     fail('')
     try {
       const path = '/admin/users/' + user.id
-      if (pending) {
+      if (deleting) {
+        await post(path + '/delete', { username: confirmation })
+        refresh()
+        close()
+      } else if (pending) {
         await post(path + '/review', { approve, deptId: approve ? Number(unit) : null })
         refresh()
         close()
@@ -120,11 +127,30 @@ function AccountAction({
       }}
     >
       <div>
-        <h2 id="account-action">{pending ? '审核员工申请' : '发放重置码'}</h2>
+        <h2 id="account-action">
+          {deleting ? '删除账号' : pending ? '审核员工申请' : '发放重置码'}
+        </h2>
         <p className="break-all">
           {user.realName} · {roles[user.role]} · {user.username}
         </p>
-        {pending ? (
+        {deleting ? (
+          <>
+            <p className="my-3">
+              删除后无法恢复登录，当前会话和重置码将失效。原手机号可重新注册，历史病历和账单保留，不会转给新账号。
+              {user.role === 'DOCTOR' && '该医生今天及以后的排班也将关闭。'}
+            </p>
+            <label>
+              请输入上方账号以确认删除
+              <input
+                className="entry mt-2 w-full"
+                value={confirmation}
+                autoComplete="off"
+                disabled={busy}
+                onChange={(e) => confirm(e.target.value)}
+              />
+            </label>
+          </>
+        ) : pending ? (
           <>
             <p className="hint my-3">请当面核实员工身份、手机号及岗位后分配科室。</p>
             <label>
@@ -175,7 +201,16 @@ function AccountAction({
               </button>
             </>
           )}
-          {!pending && !code && (
+          {deleting && (
+            <button
+              className="solid delete-account"
+              disabled={busy || confirmation !== user.username}
+              onClick={() => act()}
+            >
+              确认删除
+            </button>
+          )}
+          {!deleting && !pending && !code && (
             <button className="solid" disabled={busy} onClick={() => act()}>
               已核验身份，生成重置码
             </button>
@@ -188,7 +223,8 @@ function AccountAction({
 export function Administration() {
   const [rows, setRows] = useState<ManagedUser[]>([]),
     [units, setUnits] = useState<Unit[]>([]),
-    [selected, select] = useState<ManagedUser | null>(null),
+    [selected, select] = useState<{ user: ManagedUser; deleting: boolean } | null>(null),
+    [notice, notify] = useState(''),
     [revision, reload] = useState(0),
     [error, fail] = useState(''),
     [page, turn] = useState(1),
@@ -229,12 +265,20 @@ export function Administration() {
       </div>
       {selected && (
         <AccountAction
-          user={selected}
+          user={selected.user}
+          deleting={selected.deleting}
           units={units}
           close={() => select(null)}
-          refresh={() => reload((n) => n + 1)}
+          refresh={() => {
+            if (selected.deleting) {
+              setRows((list) => list.filter((r) => r.id !== selected.user.id))
+              notify('账号已删除，历史业务记录已保留。')
+            }
+            reload((n) => n + 1)
+          }}
         />
       )}
+      {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
       <div className="overflow-x-auto">
         <table className="clinical-table">
@@ -257,10 +301,31 @@ export function Administration() {
                 <td>{units.find((u) => u.id === r.deptId)?.name ?? '—'}</td>
                 <td>{r.pendingReview ? '待审核' : r.enabled ? '已启用' : '已停用'}</td>
                 <td>
-                  {r.role !== 'ADMIN' && (r.pendingReview || r.enabled) ? (
-                    <button className="textlink" onClick={() => select(r)}>
-                      {r.pendingReview ? '审核申请' : '发放重置码'}
-                    </button>
+                  {r.role !== 'ADMIN' ? (
+                    <div className="actions">
+                      {(r.pendingReview || r.enabled) && (
+                        <button
+                          className="textlink"
+                          onClick={() => {
+                            notify('')
+                            select({ user: r, deleting: false })
+                          }}
+                        >
+                          {r.pendingReview ? '审核申请' : '发放重置码'}
+                        </button>
+                      )}
+                      {!r.pendingReview && (
+                        <button
+                          className="textlink delete-account"
+                          onClick={() => {
+                            notify('')
+                            select({ user: r, deleting: true })
+                          }}
+                        >
+                          删除账号
+                        </button>
+                      )}
+                    </div>
                   ) : (
                     '—'
                   )}

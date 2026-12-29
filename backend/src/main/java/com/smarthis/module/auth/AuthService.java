@@ -27,6 +27,8 @@ public interface AuthService {
 
     record Review(@NotNull Boolean approve, Long deptId) {}
 
+    record DeleteAccount(@NotBlank @Size(max = 50) String username) {}
+
     record Reset(
             @NotBlank @Size(max = 50) String username,
             @NotBlank @Size(max = 64) String code,
@@ -47,6 +49,8 @@ public interface AuthService {
     SysUser signup(Signup input);
 
     void review(long id, Review input);
+
+    void deleteAccount(long id, DeleteAccount input);
 
     ResetCode issueReset(long id);
 
