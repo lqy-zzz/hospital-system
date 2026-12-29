@@ -122,10 +122,6 @@ export default function Login({ onLogin }: { onLogin: (user: User) => void }) {
           <MapPin size={17} />
           总院门诊部
         </div>
-        <div className="training">
-          <ShieldCheck size={17} />
-          本地实训演示
-        </div>
       </header>
       <div className="access-wrap">
         <div className="access-panel">
