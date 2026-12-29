@@ -77,22 +77,47 @@
     <header><b>SmartHIS</b>　智慧门诊</header>
     <main>
       <h1>加入团队</h1>
-      <p>输入组长提供的团队邀请码，进入后即可注册或登录。实训请使用虚构资料和独立密码。</p>
+      <p>请粘贴组长发来的完整邀请链接或邀请码。实训请使用虚构资料和独立密码。</p>
       <form method="post" action="/join">
         <label for="invite">团队邀请码</label>
-        <input id="invite" name="invite" autocomplete="off" maxlength="64" required />
-        <div role="alert"></div>
+        <input id="invite" name="invite" autocomplete="off" autocapitalize="off" spellcheck="false"
+          maxlength="512" placeholder="粘贴邀请码或完整邀请链接" aria-describedby="error" required />
+        <div id="error" role="alert"></div>
         <button>进入智慧门诊</button>
       </form>
     </main>
     <script>
+      const form = document.querySelector('form')
+      const input = document.querySelector('#invite')
+      const error = document.querySelector('#error')
       if (location.search === '?retry')
-        document.querySelector('[role=alert]').textContent = '邀请码无效，请向组长索取最新邀请。'
+        error.textContent = '邀请码不匹配，请复制完整邀请链接重试。邀请码区分大小写。'
+      input.addEventListener('input', () => { error.textContent = '' })
+      form.addEventListener('submit', (event) => {
+        const prefix = location.origin + '/#join='
+        let value = input.value.trim().replace(/^`(.*)`$/, '$1').trim()
+        if (value.startsWith(prefix)) value = value.slice(prefix.length)
+        // 聊天工具可能在换行处加入空格或零宽字符。保留大小写及所有有效字符。
+        value = value.replace(/[\s\u200B-\u200D\uFEFF]/g, '')
+        if (!/^[A-Za-z0-9_-]{1,64}$/.test(value)) {
+          event.preventDefault()
+          error.textContent = '请粘贴当前站点的完整邀请链接（含 #join= 后的内容），或只粘贴邀请码。'
+          input.focus()
+          return
+        }
+        input.value = value
+      })
       function joinFromLink() {
         if (!location.hash.startsWith('#join=')) return
-        document.querySelector('#invite').value = location.hash.slice(6)
+        const fragment = location.hash.slice(6)
         history.replaceState(null, '', '/')
-        document.querySelector('form').requestSubmit()
+        try {
+          input.value = decodeURIComponent(fragment)
+        } catch {
+          error.textContent = '邀请链接不完整，请重新复制。'
+          return
+        }
+        form.requestSubmit()
       }
       window.addEventListener('hashchange', joinFromLink)
       joinFromLink()
