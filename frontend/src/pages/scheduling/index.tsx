@@ -429,13 +429,51 @@ function Results({
   )
 }
 
+const arrivalLabels = {
+  RESERVED: '待签到 · 已保留顺序',
+  READY: '已签到 · 请在检查室附近等候叫号',
+  CALLED: '已叫号 · 请配合检查',
+  MISSED: '未到场 · 请重新签到',
+}
+type Arrival = { id: number; state: keyof typeof arrivalLabels; reason: string }
 type LiveRoute = {
+  arrivals: Record<string, Arrival>
   plan: Plan | null
   rooms: Catalog['departments']
   unpaid: number
   fasting: string[]
 }
 function MyRoute() {
+  const [saving, setSaving] = useState(false)
+  const [notice, setNotice] = useState('')
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(''), 6000)
+    return () => clearTimeout(timer)
+  }, [notice])
+  async function changeArrival(a: Arrival, name: string, place: string) {
+    const leave = a.state === 'READY'
+    if (
+      saving ||
+      !confirm(
+        leave
+          ? '撤销本次签到？仍保留原缴费顺序。'
+          : '确认已到达' + place + '，准备进行' + name + '？',
+      )
+    )
+      return
+    setSaving(true)
+    setNotice('')
+    try {
+      await post('/scheduling/steps/' + a.id + (leave ? '/leave' : '/check-in'), {})
+      setData(undefined)
+    } catch (e) {
+      setNotice((e as Error).message)
+    } finally {
+      setSaving(false)
+      reload((x) => x + 1)
+    }
+  }
   const [data, setData] = useState<LiveRoute>()
   const [updated, setUpdated] = useState('')
   const [error, setError] = useState('')
@@ -475,6 +513,8 @@ function MyRoute() {
   }, [tick])
   const plan = data?.plan
   const first = plan?.steps[0]
+  const active =
+    data && Object.values(data.arrivals).find((a) => a.state === 'CALLED' || a.state === 'READY')
   const room = data?.rooms.find((r) => r.id === first?.deptId)
   return (
     <>
@@ -489,6 +529,7 @@ function MyRoute() {
         </button>
       </div>
       {error && <p role="alert">{error}</p>}
+      {notice && <p role="alert">{notice}</p>}
       {data && data.unpaid > 0 && (
         <div className="panel linehead mb-4">
           <b>有 {data.unpaid} 张检查单待缴费，缴费后自动加入路线</b>
@@ -511,14 +552,24 @@ function MyRoute() {
               <section className="panel">
                 <h2>
                   <MapPin />
-                  建议下一站
+                  {active ? arrivalLabels[active.state] : '建议下一站'}
                 </h2>
                 <p className="mt-4 text-xl font-semibold text-teal-800">{first.examName}</p>
                 <p className="mt-2">
                   {room?.name} · {room?.floorNo} 楼 · {room?.zoneIndex} 区
                 </p>
                 <p className="mt-2">
-                  前方 {first.queueAhead} 人 · 预计等待 {first.waitMinutes} 分钟
+                  {active?.state === 'CALLED' ? (
+                    '请留在当前检查室，完成检查后再前往下一站。'
+                  ) : (
+                    <>
+                      {active ? '现场' : '预计'}前方 {first.queueAhead} 人 · 预计等待{' '}
+                      {first.waitMinutes} 分钟
+                    </>
+                  )}
+                </p>
+                <p className="hint mt-2">
+                  到达检查室后再签到，同一时间只能签到一项。叫号前可撤销，当日未叫号的签到次日失效，排队资格保留。
                 </p>
                 {!!data.fasting.length && (
                   <p className="caution mt-4">
@@ -531,18 +582,50 @@ function MyRoute() {
                   <ListChecks />
                   待检查 · {plan.steps.length} 项
                 </h2>
-                {plan.steps.map((s) => (
-                  <div className="border-b py-3" key={s.examCode}>
-                    <b>
-                      {s.stepOrder}　{s.examName}
-                    </b>
-                    <p className="hint">
-                      {data.rooms.find((r) => r.id === s.deptId)?.name} · 前方 {s.queueAhead} 人
-                    </p>
-                  </div>
-                ))}
+                {plan.steps.map((s) => {
+                  const a = data.arrivals[s.examCode]
+                  const place = data.rooms.find((r) => r.id === s.deptId)?.name ?? ''
+                  return (
+                    <div className="border-b py-3" key={s.examCode}>
+                      <b>
+                        {s.stepOrder}　{s.examName}
+                      </b>
+                      <p className="hint">
+                        {place} · {arrivalLabels[a.state]}{' '}
+                        {a.state !== 'CALLED' && (
+                          <>
+                            · {a.state === 'READY' ? '现场' : '预计'}前方 {s.queueAhead} 人
+                          </>
+                        )}
+                      </p>
+                      {a.state === 'READY' ? (
+                        <button
+                          disabled={saving}
+                          className="outline-btn mt-2"
+                          onClick={() => changeArrival(a, s.examName, place)}
+                        >
+                          撤销签到
+                        </button>
+                      ) : (
+                        !active &&
+                        (a.reason ? (
+                          <p className="caution">{a.reason}</p>
+                        ) : (
+                          <button
+                            disabled={saving}
+                            className={s === first ? 'solid mt-2' : 'outline-btn mt-2'}
+                            onClick={() => changeArrival(a, s.examName, place)}
+                          >
+                            到达签到
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  )
+                })}
                 <p className="hint mt-4">
-                  按各检查室已缴费的未完成项目估算，前方人数按患者去重。传统顺序以医生开单顺序为准，旧单按已有步骤对比。请以现场叫号为准。
+                  签到前按缴费顺序估算，签到后只统计前方已签到和正在检查的患者。未到场可重新签到，恢复原缴费顺序，不打断已叫号的检查。
+                  {active ? '两条路线均从当前检查开始。' : '传统顺序以医生开单顺序为准。'}
                 </p>
               </section>
             </div>

@@ -9,6 +9,8 @@ type Ticket = {
   status: string
   paidAt: string
   technicianId?: number
+  arrived: boolean
+  missed: boolean
 }
 export default function Tech({ user }: { user: User }) {
   const { data, busy, submit, header, refresh } = useFlow<Ticket[]>('/scheduling/tech/queue')
@@ -16,14 +18,12 @@ export default function Tech({ user }: { user: User }) {
   const peers = useFlow<{ id: number; name: string }[]>(
     duty.data ? '/scheduling/tech/colleagues' : null,
   )
+  const next = data?.find((t) => t.status === 'PENDING' && t.arrived)
   const [target, pick] = useState<Record<number, number>>({})
   const [drafts, edit] = useState<Record<number, string>>({})
   return (
     <>
-      {header(
-        '医技工作台',
-        '本科室已缴费项目按缴费时间排列。核对患者和项目后叫号，完成检查后发布报告。',
-      )}
+      {header('医技工作台', '仅叫号已签到患者，按原缴费顺序接待。未到场者重新签到后恢复原顺序。')}
       <section className="panel space-y-4">
         <div className="actions">
           <strong>
@@ -47,7 +47,12 @@ export default function Tech({ user }: { user: User }) {
         {!duty.data && (
           <p className="hint">请先上班打卡，打卡仅当天有效。离岗前请完成或交接已叫号项目。</p>
         )}
-        <h2>检查队列　{data?.length ?? 0} 项</h2>
+        <h2>
+          检查队列　{data?.length ?? 0} 项　
+          <span className="hint">
+            已签到待叫号 {data?.filter((t) => t.status === 'PENDING' && t.arrived).length ?? 0} 项
+          </span>
+        </h2>
         {data?.length === 0 && <p className="hint">本科室暂无待检查项目</p>}
         {duty.data &&
           data?.map((t) => {
@@ -66,19 +71,49 @@ export default function Tech({ user }: { user: User }) {
                     </p>
                   </div>
                   {t.status === 'PENDING' ? (
-                    <button
-                      disabled={busy || duty.data !== true}
-                      className="solid"
-                      onClick={() => submit(path + '/call', {}, '已叫号，请核对患者后检查')}
-                    >
-                      叫号检查
-                    </button>
+                    <div className="actions">
+                      <span className={t.arrived ? 'badge blue' : 'hint'}>
+                        {t.arrived
+                          ? next?.id === t.id
+                            ? '已签到 · 下一位'
+                            : '已签到 · 等候中'
+                          : t.missed
+                            ? '未到场 · 可重新签到'
+                            : '未签到 · 保留顺序'}
+                      </span>
+                      <button
+                        disabled={busy || duty.data !== true || next?.id !== t.id}
+                        className="solid"
+                        onClick={() => submit(path + '/call', {}, '已叫号，请核对患者后检查')}
+                      >
+                        叫号检查
+                      </button>
+                    </div>
                   ) : (
                     <span className="badge blue">{mine ? '检查中' : '其他医技人员已叫号'}</span>
                   )}
                 </div>
                 {mine && t.status === 'CALLED' && (
                   <>
+                    <button
+                      className="outline-btn"
+                      disabled={busy || !!text.trim()}
+                      onClick={async () => {
+                        if (
+                          confirm(
+                            '确认 ' +
+                              t.patientName +
+                              ' 未到场且尚未开始检查？将保留原缴费顺序，患者需重新签到。',
+                          ) &&
+                          (await submit(path + '/missed', {}, '已标记未到场，保留原排队资格'))
+                        ) {
+                          edit((prev) => ({ ...prev, [t.id]: '' }))
+                          pick((prev) => ({ ...prev, [t.id]: 0 }))
+                        }
+                      }}
+                    >
+                      标记未到场
+                    </button>
                     <label className="block">
                       检查报告
                       <textarea

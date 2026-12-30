@@ -92,6 +92,11 @@ public class ExamChanges {
                 db.sql("update exam_order set appointment_date=? where id=? and status='SCHEDULED'")
                         .params(date, id)
                         .update());
+        db.sql(
+                        "update exam_schedule_plan set arrived_at=null,missed_at=null where"
+                                + " exam_order_id=? and status='PENDING'")
+                .param(id)
+                .update();
         return Result.ok(date);
     }
 
@@ -139,8 +144,9 @@ and biz_id=? and status='PAID' and amount=?
                                 order.totalAmount())
                         .update());
         db.sql(
-                        "update exam_schedule_plan set status='CANCELLED' where exam_order_id=? and"
-                                + " status='PENDING'")
+                        "update exam_schedule_plan set"
+                                + " status='CANCELLED',arrived_at=null,missed_at=null where"
+                                + " exam_order_id=? and status='PENDING'")
                 .param(id)
                 .update();
         changed(

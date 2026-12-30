@@ -51,7 +51,9 @@ const labels: Record<string, string> = {
   RETURN_WAIT: '等待原医生复诊',
   COMPLETED: '医生已完成接诊',
   PENDING_PAY: '待缴费',
-  PENDING: '待检查',
+  PENDING: '待签到 · 已保留排队资格',
+  READY: '已签到 · 等待叫号',
+  MISSED: '未到场 · 请重新签到',
   CALLED: '已叫号，请到检查室',
   DONE: '已完成',
   PENDING_REVIEW: '待药师审方',
@@ -72,14 +74,16 @@ function VisitCard({
 }) {
   const unpaid = v.payment === 'UNPAID',
     pay = unpaid || [...exams, ...rx].some((i) => i.status === 'PENDING_PAY')
-  const route = exams.some((e) => ['PENDING', 'CALLED'].includes(e.status))
+  const route = exams.some((e) => ['PENDING', 'READY', 'MISSED', 'CALLED'].includes(e.status))
   const future = exams.find((e) => e.status === 'RESCHEDULED')
   const actions = exams.filter(
     (e, i) =>
-      ['PENDING', 'RESCHEDULED'].includes(e.status) &&
+      ['PENDING', 'READY', 'MISSED', 'RESCHEDULED'].includes(e.status) &&
       !exams.some((x) => x.orderId === e.orderId && x.status === 'CALLED') &&
       exams.findIndex(
-        (x) => x.orderId === e.orderId && ['PENDING', 'RESCHEDULED'].includes(x.status),
+        (x) =>
+          x.orderId === e.orderId &&
+          ['PENDING', 'READY', 'MISSED', 'RESCHEDULED'].includes(x.status),
       ) === i,
   )
   const activeRx = rx.find((x) => x.status !== 'DISPENSED')
@@ -155,7 +159,9 @@ function VisitCard({
                 )}
               {actions.includes(e) && (
                 <>
-                  <p className="hint">改约适用于本单全部未检项目，退费请联系收费窗口。</p>
+                  <p className="hint">
+                    改约会撤销本单未检项目的签到，保留原缴费顺序。退费请联系收费窗口。
+                  </p>
                   <ExamActions id={e.orderId} date={e.appointmentDate} refresh={refresh} />
                 </>
               )}

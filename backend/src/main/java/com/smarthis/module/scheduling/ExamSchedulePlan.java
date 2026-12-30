@@ -26,6 +26,8 @@ public class ExamSchedulePlan {
     public Integer endOffsetMin;
     public String reason;
     public Long technicianId;
+    public java.time.LocalDateTime arrivedAt;
+    public java.time.LocalDateTime missedAt;
     public java.time.LocalDateTime calledAt;
     public String reportText;
     public String status;
