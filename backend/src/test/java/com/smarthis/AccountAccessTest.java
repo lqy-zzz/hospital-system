@@ -283,7 +283,7 @@ class AccountAccessTest extends IntegrationTest {
         assertThat(
                         db.sql(
                                         "select count(*) from billing_record where patient_id=? and"
-                                            + " status='UNPAID'")
+                                                + " status='UNPAID'")
                                 .param(profile)
                                 .query(Integer.class)
                                 .single())
@@ -323,6 +323,100 @@ class AccountAccessTest extends IntegrationTest {
         request(null, SMS + "/reset", smsReset(phone, sms), 400);
         assertThat(request(null, "/auth/login", body, 200).path("patientId").asLong())
                 .isNotEqualTo(profile);
+    }
+
+    @Test
+    void dashboardDropsDeletedPatientsWithoutErasingCompletedVisitsOrReleasingConsumedQuota()
+            throws Exception {
+        var manager =
+                context.getBean(org.springframework.transaction.PlatformTransactionManager.class);
+        var tx =
+                manager.getTransaction(
+                        new org.springframework.transaction.support.DefaultTransactionDefinition());
+        try {
+            var admin = login("admin");
+            String path = "/analytics/overview";
+            String phone = "13800000783";
+            var uid = request(null, "/auth/signup", verifiedSignup(phone), 200).path("id").asLong();
+            var patient =
+                    db.sql("select id from patient_profile where user_id=?")
+                            .param(uid)
+                            .query(Long.class)
+                            .single();
+            var before = request(admin, path, null, 200);
+            long start = before.path("registrations").asLong();
+            String reg =
+                    """
+insert into registration(reg_no,patient_id,schedule_id,dept_id,doctor_id,queue_number,reg_fee,status)
+values(?,?,1,1,2,50,15,?)
+""";
+            db.sql(
+                            "insert into patient_profile(patient_no,name,gender)"
+                                + " values('KPI-WALK','窗口挂号','OTHER')")
+                    .update();
+            var walk =
+                    db.sql("select id from patient_profile where patient_no='KPI-WALK'")
+                            .query(Long.class)
+                            .single();
+            db.sql(reg).params("keep-walk", walk, "WAITING").update();
+            db.sql(reg).params("skip-cancel", walk, "CANCELLED").update();
+            db.sql(reg).params("keep-complete", patient, "COMPLETED").update();
+            var visit =
+                    db.sql("select id from registration where reg_no='keep-complete'")
+                            .query(Long.class)
+                            .single();
+            db.sql(
+                            "insert into"
+                                + " prescription(rx_no,patient_id,reg_id,doctor_id,audit_status,status)"
+                                + " values('KPI-RX',?,?,2,'BLOCK','AUDIT_BLOCKED')")
+                    .params(patient, visit)
+                    .update();
+            db.sql(
+                            "insert into"
+                                + " exam_order(order_no,patient_id,reg_id,doctor_id,saved_minutes,status)"
+                                + " values('KPI-EXAM',?,?,2,13,'DONE')")
+                    .params(patient, visit)
+                    .update();
+            db.sql("update sys_user set enabled=0 where id=?").param(uid).update();
+            var withVisits = request(admin, path, null, 200);
+            assertThat(withVisits.path("registrations").asLong()).isEqualTo(start + 2);
+            assertThat(withVisits.path("totalSavedMinutes").asLong())
+                    .isEqualTo(before.path("totalSavedMinutes").asLong() + 13);
+            assertThat(withVisits.path("blocked").asLong())
+                    .isEqualTo(before.path("blocked").asLong() + 1);
+            db.sql("update sys_user set enabled=1 where id=?").param(uid).update();
+            request(
+                    admin,
+                    "/admin/users/" + uid + "/delete",
+                    "{\"username\":\"" + phone + "\"}",
+                    200);
+            var after = request(admin, path, null, 200);
+            assertThat(after.path("registrations").asLong()).isEqualTo(start + 1);
+            for (String field :
+                    java.util.List.of(
+                            "blocked", "warned", "totalSavedMinutes", "averageSavedMinutes"))
+                assertThat(after.path(field)).isEqualTo(before.path(field));
+            var remaining = "select remain_quota from doctor_schedule where id=1";
+            var original = db.sql(remaining).query(Integer.class).single();
+            db.sql(reg).params("legacy-call", patient, "IN_CONSULT").update();
+            db.sql(reg).params("legacy-exam", patient, "WAIT_EXAM").update();
+            assertThat(request(admin, path, null, 200).path("registrations").asLong())
+                    .isEqualTo(start + 1);
+            var cleanup = new com.smarthis.module.patient.DeletedPatientCleanup(db);
+            cleanup.reconcile();
+            cleanup.reconcile();
+            assertThat(
+                            db.sql("select status from registration where patient_id=?")
+                                    .param(patient)
+                                    .query(String.class)
+                                    .list())
+                    .containsExactlyInAnyOrder("CANCELLED", "CANCELLED", "COMPLETED");
+            assertThat(db.sql(remaining).query(Integer.class).single()).isEqualTo(original);
+            assertThat(request(admin, path, null, 200).path("registrations").asLong())
+                    .isEqualTo(start + 1);
+        } finally {
+            manager.rollback(tx);
+        }
     }
 
     @Test
@@ -369,7 +463,7 @@ values(?,10001,?,?,10001,?, ?,current_timestamp)
                                 + " values('remove-unpaid',10001,?,'RX',10002,2)")
                     .param(profile)
                     .update();
-            var old = new com.smarthis.module.billing.DeletedPatientBills(db);
+            var old = new com.smarthis.module.patient.DeletedPatientCleanup(db);
             db.sql("update sys_user set enabled=0 where id=?").param(user).update();
             old.reconcile();
             assertThat(

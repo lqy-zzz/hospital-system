@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Activity,
   BadgeAlert,
@@ -70,7 +70,9 @@ export default function AnalyticsPage({ user }: { user: User }) {
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null)
   const admin = user.role === 'ADMIN'
 
+  const latestRequest = useRef(0)
   async function loadDashboard(silent = false) {
+    const request = ++latestRequest.current
     if (silent) setRefreshing(true)
     else setLoading(true)
     try {
@@ -79,23 +81,36 @@ export default function AnalyticsPage({ user }: { user: User }) {
         analyticsApi.congestion(),
         admin ? analyticsApi.revenue() : Promise.resolve([]),
       ])
+      if (request !== latestRequest.current) return
       setOverview(nextOverview)
       setCongestion(nextCongestion)
       setRevenue(nextRevenue)
       setUpdatedAt(new Date())
       setError('')
     } catch (cause) {
-      setError(errorMessage(cause))
+      if (request === latestRequest.current) setError(errorMessage(cause))
     } finally {
-      setLoading(false)
-      setRefreshing(false)
+      if (request === latestRequest.current) {
+        setLoading(false)
+        setRefreshing(false)
+      }
     }
   }
 
   useEffect(() => {
     void loadDashboard()
-    const timer = window.setInterval(() => void loadDashboard(true), 30_000)
-    return () => window.clearInterval(timer)
+    function sync() {
+      if (!document.hidden) void loadDashboard(true)
+    }
+    const timer = window.setInterval(sync, 10_000)
+    window.addEventListener('focus', sync)
+    document.addEventListener('visibilitychange', sync)
+    return () => {
+      latestRequest.current++
+      window.clearInterval(timer)
+      window.removeEventListener('focus', sync)
+      document.removeEventListener('visibilitychange', sync)
+    }
     // 用户角色决定是否请求管理员专属营收接口。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [admin])
@@ -123,7 +138,7 @@ export default function AnalyticsPage({ user }: { user: User }) {
           label: '今日有效挂号',
           value: overview.registrations.toLocaleString('zh-CN'),
           unit: '人次',
-          detail: '实时汇总今日非取消挂号',
+          detail: '不含已退号和已删除患者的挂号',
           icon: Users,
           tone: 'blue',
         },
@@ -446,7 +461,7 @@ export default function AnalyticsPage({ user }: { user: User }) {
               <p>按预计等待时间从高到低排列，负荷色带对应低、中、高拥堵等级</p>
             </div>
           </div>
-          <span className="ana-refresh-note">30 秒自动更新</span>
+          <span className="ana-refresh-note">10 秒自动更新</span>
         </div>
         {sortedCongestion.length > 0 ? (
           <div className="ana-department-grid">

@@ -1,6 +1,7 @@
 package com.smarthis.module.analytics;
 
 import static com.smarthis.common.BusinessException.*;
+import static com.smarthis.module.patient.DeletedPatientCleanup.REMOVED_PROFILE_IDS;
 
 import com.smarthis.module.pharmacy.DrugMapper;
 import com.smarthis.module.resource.Department;
@@ -19,6 +20,11 @@ import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class AnalyticsServiceImpl implements AnalyticsService {
+    private static final String TODAY_FOR_RETAINED_PATIENTS =
+            " where created_at>=current_date and created_at<? and patient_id not in ("
+                    + REMOVED_PROFILE_IDS
+                    + ")";
+
     private static final Map<String, Integer> RUSH_HOUR_QUEUES =
             Map.of(
                     "INTERNAL", 8,
@@ -58,47 +64,46 @@ public class AnalyticsServiceImpl implements AnalyticsService {
         this.drugs = drugs;
     }
 
+    private record AuditCounts(long blocked, long warned) {}
+
+    private record Savings(long total, BigDecimal average) {}
+
     @Override
+    @Transactional(readOnly = true)
     public Overview overview() {
+        var tomorrow = LocalDate.now().plusDays(1);
         long registrations =
                 db.sql(
-                                "select count(*) from registration where created_at>=CURRENT_DATE"
+                                "select count(*) from registration"
+                                        + TODAY_FOR_RETAINED_PATIENTS
                                         + " and status <> 'CANCELLED'")
+                        .param(tomorrow)
                         .query(Long.class)
                         .single();
         BigDecimal revenue =
                 db.sql(
                                 "select coalesce(sum(amount),0) from billing_record where"
-                                        + " paid_at>=CURRENT_DATE and paid_at<? and status='PAID'")
-                        .param(LocalDate.now().plusDays(1))
+                                    + " paid_at>=CURRENT_DATE and paid_at<? and status='PAID'")
+                        .param(tomorrow)
                         .query(BigDecimal.class)
                         .single();
-        long blocked =
+        var audits =
                 db.sql(
-                                "select count(*) from prescription where created_at>=CURRENT_DATE"
-                                        + " and audit_status='BLOCK'")
-                        .query(Long.class)
+                                "select count(case when audit_status='BLOCK' then 1 end),count(case"
+                                    + " when audit_status='WARN' then 1 end) from prescription"
+                                        + TODAY_FOR_RETAINED_PATIENTS)
+                        .param(tomorrow)
+                        .query((rs, i) -> new AuditCounts(rs.getLong(1), rs.getLong(2)))
                         .single();
-        long warned =
+        var savings =
                 db.sql(
-                                "select count(*) from prescription where created_at>=CURRENT_DATE"
-                                        + " and audit_status='WARN'")
-                        .query(Long.class)
+                                "select"
+                                    + " coalesce(sum(saved_minutes),0),coalesce(avg(saved_minutes),0)"
+                                    + " from exam_order"
+                                        + TODAY_FOR_RETAINED_PATIENTS)
+                        .param(tomorrow)
+                        .query((rs, i) -> new Savings(rs.getLong(1), rs.getBigDecimal(2)))
                         .single();
-        long totalSavedMinutes =
-                db.sql(
-                                "select coalesce(sum(saved_minutes),0) from exam_order where"
-                                        + " created_at>=CURRENT_DATE")
-                        .query(Long.class)
-                        .single();
-        BigDecimal averageSavedMinutes =
-                decimal(
-                                db.sql(
-                                                "select coalesce(avg(saved_minutes),0) from"
-                                                    + " exam_order where created_at>=CURRENT_DATE")
-                                        .query(BigDecimal.class)
-                                        .single())
-                        .setScale(1, RoundingMode.HALF_UP);
         long lowStock =
                 db.sql(
                                 "select count(*) from drug d where stock_qty - (select"
@@ -110,10 +115,10 @@ public class AnalyticsServiceImpl implements AnalyticsService {
         return new Overview(
                 registrations,
                 decimal(revenue).setScale(2, RoundingMode.HALF_UP),
-                blocked,
-                warned,
-                totalSavedMinutes,
-                averageSavedMinutes,
+                audits.blocked(),
+                audits.warned(),
+                savings.total(),
+                savings.average().setScale(1, RoundingMode.HALF_UP),
                 lowStock,
                 demoData,
                 LocalDateTime.now());

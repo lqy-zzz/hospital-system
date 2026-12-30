@@ -468,6 +468,9 @@ with sync_playwright() as w:
     # 此处只操作本脚本刚刚跑完诊疗流程的虚构患者，验证收费员已打开的页面同步清空。
     click(cashier, "刷新账单")
     expect(cashier.locator("main tbody tr").first).to_be_visible()
+    menu(audit, "运营指挥台")
+    effective = audit.locator("article.ana-kpi").filter(has_text="今日有效挂号").locator("strong")
+    expect(effective).to_have_text("1")
     menu(admin, "系统管理")
     click(admin.get_by_role("row").filter(has_text=members[0][2]), "删除账号")
     expect(admin.locator("dialog[open]")).to_contain_text("账单将一并删除")
@@ -479,6 +482,10 @@ with sync_playwright() as w:
     expect(cashier.locator("main tbody tr")).to_have_count(0)
     expect(cashier.locator("main")).to_contain_text("今日实收 ¥0.00")
     cashier.screenshot(path=out / "deleted-billing.png",full_page=True)
+    audit.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(effective).to_have_text("0")
+    audit.screenshot(path=out / "deleted-dashboard.png",full_page=True)
+    print("患者账号删除后已打开的运营看板有效挂号同步清零通过")
     assert not errors, errors
     print("已删患者收费记录及今日实收同步清零通过")
     browser.close()
