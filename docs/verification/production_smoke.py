@@ -7,7 +7,7 @@ from playwright.sync_api import expect, sync_playwright
 
 ROUTE_CHART = '[aria-label="传统顺序 157 分钟，智能调度 117 分钟"] svg'
 MENUS = {
-    "患者": {"检查调度", "我的档案", "挂号与排班", "收费结算"},
+    "患者": {"检查调度", "我的档案", "挂号与排班", "我的缴费"},
     "医生": {"检查调度", "处方审方", "患者名录", "门诊服务队列", "运营指挥台"},
     "收费员": {"检查调度", "患者名录", "挂号与排班", "收费结算"},
     "药师": {"检查调度", "处方审方", "西药房发药"},
@@ -51,7 +51,19 @@ def exercise(page, title, role):
         if role == "收费员":
             expect(main).not_to_contain_text("历史就诊归档")
     elif title == "门诊服务队列":
-        button(page, "刷新队列").click()
+        expect(page.get_by_label("切换院区与诊室")).to_have_count(0)
+        expect(page.get_by_label("本人所属科室")).to_contain_text("呼吸内科")
+        page.bring_to_front()
+        refresh = button(page, "刷新队列")
+        with page.expect_response("**/doctor/queue"):
+            refresh.click()
+        expect(refresh).to_be_enabled()
+        for event in ("focus", "visibilitychange"):
+            with page.expect_response("**/doctor/queue"):
+                page.evaluate("e => (e === 'focus' ? window : document).dispatchEvent(new Event(e))", event)
+            # 静默刷新包括五个并行请求，等本轮全部结束再模拟下一次切回。
+            page.wait_for_load_state("networkidle")
+            page.wait_for_timeout(550)
         roster = main.get_by_text("我的排班 · 未来 7 天")
         roster.click()
         expect(main.locator("details[open] table")).to_contain_text("呼吸内科")
@@ -77,7 +89,7 @@ def exercise(page, title, role):
             with page.expect_response("**/audit/prescription"):
                 button(main, "开始预检").click()
             expect(main.locator(".outcome." + result)).to_be_visible()
-    elif title == "收费结算":
+    elif title in ("收费结算","我的缴费"):
         button(main, "刷新账单").click()
         main.locator("select").select_option("MOCK_WECHAT")
         expect(main.locator("select")).to_have_value("MOCK_WECHAT")

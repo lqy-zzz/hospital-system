@@ -7,12 +7,13 @@ export type User = {
   realName: string
   username: string
   role: Role
+  deptId?: number | null
   onDutyStatus: DutyStatus
   // 由服务端按当前账号解析，绝不能用 sys_user.id 代替档案 ID。
   patientId: number | null
 }
 export type Session = { token: string; user: User; patientId: number | null }
-export type Patient = { id: number; name: string; patientNo: string; allergyTags: string | null }
+export type Patient = { canDetail?: boolean; phone?: string | null; activeSlotsToday?: string[]; id: number; name: string; patientNo: string; allergyTags: string | null }
 export type PatientUpdate = {
   name: string
   gender: 'MALE' | 'FEMALE' | 'OTHER'

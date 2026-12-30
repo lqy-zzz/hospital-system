@@ -96,13 +96,43 @@ public class DoctorServiceImpl implements DoctorService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Registration call(long regId) {
+        // 先核对归属，再锁患者。不同医生各自的账号锁无法阻止同一患者跨诊室同时接诊。
+        var patientId =
+                db.sql(
+                                """
+select r.patient_id from registration r join sys_user u on u.id=r.doctor_id
+and u.dept_id=r.dept_id join doctor_schedule s on s.id=r.schedule_id
+and s.dept_id=r.dept_id and s.doctor_id=r.doctor_id
+where r.id=? and r.doctor_id=? and r.status='WAITING'
+""")
+                        .params(regId, Actor.id())
+                        .query(Long.class)
+                        .optional();
+        require(patientId.isPresent(), 409, "挂号已变更或不属于本人诊室");
+        found(
+                db.sql("select id from patient_profile where id=? for update")
+                        .param(patientId.get())
+                        .query(Long.class)
+                        .optional()
+                        .orElse(null));
+        // 使用锁定读，避免可重复读下仍看到等待档案锁之前的旧快照。
+        require(
+                db.sql(
+                                "select id from registration where patient_id=? and"
+                                    + " status='IN_CONSULT' limit 1 for update")
+                        .param(patientId.get())
+                        .query(Long.class)
+                        .optional()
+                        .isEmpty(),
+                409,
+                "该患者正在其他诊室接诊，请先完成当前就诊");
         changed(
                 db.sql(
                                 """
 update registration set status='IN_CONSULT', consult_start=CURRENT_TIMESTAMP
 where id=? and doctor_id=? and status='WAITING'
 and exists(select 1 from billing_record where biz_id=? and biz_type='REG' and status='PAID')
-and exists(select 1 from sys_user where id=? and on_duty_status='ON_DUTY')
+and exists(select 1 from sys_user where id=? and dept_id=registration.dept_id and on_duty_status='ON_DUTY')
 and schedule_id in (select id from doctor_schedule where work_date=CURRENT_DATE)
 """)
                         .params(regId, Actor.id(), regId, Actor.id())
@@ -230,9 +260,14 @@ and schedule_id in (select id from doctor_schedule where work_date=CURRENT_DATE)
     private QueryWrapper<Registration> today() {
         return new QueryWrapper<Registration>()
                 .eq("doctor_id", Actor.id())
+                .apply(
+                        "dept_id=(select dept_id from sys_user where id={0} and enabled=1)",
+                        Actor.id())
                 .inSql(
                         "schedule_id",
-                        "select id from doctor_schedule where work_date=CURRENT_DATE");
+                        "select id from doctor_schedule s where work_date=CURRENT_DATE and"
+                            + " s.dept_id=registration.dept_id and"
+                            + " s.doctor_id=registration.doctor_id");
     }
 
     private QueryWrapper<Registration> waiting() {
@@ -247,7 +282,15 @@ and schedule_id in (select id from doctor_schedule where work_date=CURRENT_DATE)
                 found(
                         regs.selectOne(
                                 new QueryWrapper<Registration>().eq("id", id).last("FOR UPDATE")));
-        require(reg.doctorId == Actor.id(), 403, "仅限接诊医生");
+        require(
+                reg.doctorId == Actor.id()
+                        && db.sql("select id from sys_user where id=? and dept_id=? and enabled=1")
+                                .params(Actor.id(), reg.deptId)
+                                .query(Long.class)
+                                .optional()
+                                .isPresent(),
+                403,
+                "仅限接诊医生");
         require("IN_CONSULT".equals(reg.status), 409, "请先接诊");
         return reg;
     }

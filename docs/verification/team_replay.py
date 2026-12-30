@@ -31,7 +31,13 @@ def login(page, name, pw):
 
 
 def pay(page):
-    menu(page, "收费结算")
+    if button(page, "去缴费（缴费后进入医生队列）→").count():
+        expect(button(page, "去缴费（缴费后进入医生队列）→")).to_have_count(2)
+        button(page, "去缴费（缴费后进入医生队列）→").first.click()
+        expect(page.get_by_role("heading", name="我的缴费", exact=True)).to_be_visible()
+    else:
+        expect(page).to_have_url(host + "billing")
+        click(page, "刷新账单")
     with page.expect_response(lambda r: r.url.endswith("/pay") and r.ok):
         click(page, "缴费")
     expect(page.locator("main")).to_contain_text("已缴费")
@@ -136,6 +142,9 @@ with sync_playwright() as w:
     expect(patient.locator("article").first).to_contain_text(clinic)
     click(patient, "立即挂号")
     expect(patient.locator("main")).to_contain_text("取号成功")
+    expect(button(patient, "同时段已挂号")).to_be_disabled()
+    expect(patient.locator("article").first).to_contain_text("未打卡")
+    patient.evaluate("window.scrollTo(0, 0)")
     patient.screenshot(path=out / "booked.png", full_page=True)
     pay(patient)
     print("医生审核自动排班、患者挂号和自助缴费通过")
@@ -162,9 +171,31 @@ with sync_playwright() as w:
     expect(button(admin, "过敏阻断")).to_have_count(0)
     admin.screenshot(path=out / "manual.png")
     doctor.get_by_title("当前用户").click()
-    click(doctor, "上班打卡")
+    click(doctor, "暂停接诊")
+    expect(doctor.locator("dialog[open]")).to_have_count(0)
+    menu(patient, "挂号与排班")
+    expect(patient.locator("article").first).to_contain_text("暂停接诊")
+
+    # 仅模拟本次摘要无余号，其他打卡、实时排班和队列请求均走实际接口。
+    def exhausted(route):
+        response = route.fetch()
+        body = response.json()
+        body["data"]["remainQuota"] = 0
+        route.fulfill(response=response, json=body)
+
+    doctor.route("**/doctor/summary", exhausted)
+    doctor.get_by_title("当前用户").click()
+    with doctor.expect_event("dialog") as warning:
+        click(doctor, "上班打卡")
+    assert warning.value.message == "您今日暂无排班号源，患者暂时无法挂号，请联系管理员放号"
+    doctor.unroute("**/doctor/summary", exhausted)
+    click(patient, "刷新号源")
+    expect(patient.locator("article").first).to_contain_text("在岗接诊")
     expect(doctor.get_by_title("当前用户")).to_contain_text("在岗")
     expect(doctor.locator("dialog[open]")).to_have_count(0)
+    with doctor.expect_response("**/doctor/queue", timeout=15000):
+        doctor.wait_for_load_state("networkidle")
+    expect(button(doctor, "叫号")).to_be_visible()
     click(doctor, "刷新队列")
     click(doctor, "叫号")
     expect(button(doctor, "完成接诊")).to_be_visible()
@@ -263,10 +294,23 @@ with sync_playwright() as w:
     menu(admin, "患者名录")
     directory = admin.locator(".pf-list")
     expect(directory).to_contain_text(phone)
+    menu(doctor, "患者名录")
+    doctor.get_by_label("按姓名、就诊卡号或手机号检索").fill(phone)
+    click(doctor, "检索")
+    expect(doctor.locator(".pf-list")).to_contain_text("无接诊关系，仅供核对")
+    expect(doctor.locator(".pf-list")).not_to_contain_text(phone)
+    expect(button(doctor, "患者全景")).to_have_count(0)
     menu(doctor, "处方审方")
     selection = doctor.get_by_label("选择患者")
-    expect(selection).to_contain_text("临时患者")
-    selection.select_option(index=2)
+    expect(selection).to_contain_text("联测患者")
+    expect(selection).not_to_contain_text("临时患者")
+    # 已打开的管理员审方页应在账号删除后清空原选择。
+    audit = open_page()
+    login(audit, "admin", os.environ["AUDIT_TEST_PASSWORD"])
+    menu(audit, "处方审方")
+    selected = audit.get_by_label("选择患者")
+    expect(selected).to_contain_text("临时患者")
+    selected.select_option(index=2)
     menu(admin, "系统管理")
     click(admin.get_by_role("row").filter(has_text=phone), "删除账号")
     confirm.fill(phone)
@@ -280,7 +324,9 @@ with sync_playwright() as w:
     expect(directory).to_contain_text("暂无匹配的患者档案")
     doctor.evaluate("window.dispatchEvent(new Event('focus'))")
     expect(selection).not_to_contain_text("临时患者")
-    expect(selection).to_have_value("0")
+    audit.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(selected).not_to_contain_text("临时患者")
+    expect(selected).to_have_value("0")
     menu(admin, "处方审方")
     patients = admin.get_by_label("选择患者")
     expect(patients).to_contain_text("联测患者")
@@ -288,4 +334,17 @@ with sync_playwright() as w:
     print("处方审方下拉框和已打开的医生页面均排除已删患者")
     assert not errors, errors
     print("患者账号删除后名录和手机号检索均不再显示，正常患者保留")
+    recovery = open_page()
+    click(recovery, "忘记密码？")
+    recovery.locator("#username").fill(members[1][2])
+    click(recovery, "获取验证码")
+    recovery.locator("#code").fill(recovery.locator(".sms-message strong").inner_text())
+    new_password = os.urandom(16).hex()
+    for field in ("#password", "#confirm"):
+        recovery.locator(field).fill(new_password)
+    click(recovery, "确认重置密码")
+    expect(recovery.get_by_role("status")).to_contain_text("密码已重置")
+    login(recovery, members[1][2], new_password)
+    assert not errors, errors
+    print("已审核医生模拟短信重置和新密码登录通过")
     browser.close()

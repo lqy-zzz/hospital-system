@@ -22,7 +22,9 @@ async function setup(t, cidr = '127.0.0.1/32') {
       res.end(
         JSON.stringify({
           code: 200,
-          data: { patientSignupSms: true, patientSms: true, demoData: false },
+          data: req.url.endsWith('/login')
+            ? { user: { role: 'DOCTOR', phone: '13800000901', id: 8 } }
+            : { patientSignupSms: true, patientSms: true, demoData: false },
         }),
       )
     }),
@@ -65,7 +67,7 @@ test('registration is available and team cookie stays at the gateway', async (t)
   const result = await fetch(origin + '/api/v1/auth/reset-options', { headers })
   assert.deepEqual((await result.json()).data, {
     patientSignupSms: true,
-    patientSms: false,
+    patientSms: true,
     demoData: false,
   })
   const signup = await fetch(origin + '/api/v1/auth/patient-sms/signup', {
@@ -78,7 +80,25 @@ test('registration is available and team cookie stays at the gateway', async (t)
   assert.equal(requests[1].headers.cookie, undefined)
 })
 
-test('administration, reset SMS, and cross-origin requests stay blocked', async (t) => {
+test('simulated recovery is bound to the logged-in team account and browser', async (t) => {
+  const {origin, requests, join} = await setup(t)
+  const team = (await join()).headers.get('set-cookie').split(';')[0]
+  const phone = '13800000901'
+  const post = (path, data, cookie = team) => fetch(origin + '/api/v1/auth/' + path, {
+    method:'POST', headers:{origin, cookie, 'X-Team-Account':'1'}, body:JSON.stringify(data),
+  })
+  assert.equal((await post('patient-sms',{phone})).status,403)
+  const login = await post('login',{username:phone})
+  const device = login.headers.get('set-cookie').split(';')[0]
+  for (const path of ['patient-sms','patient-sms/reset']) {
+    assert.equal((await post(path,{phone: '13800000902'},team+'; '+device)).status,403)
+    assert.equal((await post(path,{phone},team+'; '+device)).status,200)
+    assert.equal(requests.at(-1).headers['x-team-account'],'8')
+    assert.equal(requests.at(-1).headers.cookie,undefined)
+  }
+})
+
+test('administration, unbound reset SMS, and cross-origin requests stay blocked', async (t) => {
   const { origin, requests, join } = await setup(t)
   const cookie = (await join()).headers.get('set-cookie').split(';')[0]
   for (const path of [

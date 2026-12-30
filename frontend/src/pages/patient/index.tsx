@@ -20,6 +20,7 @@ import { ApiError, get, post, put, type PatientUpdate, type User } from '../../a
 
 type Gender = 'MALE' | 'FEMALE' | 'OTHER'
 type PatientSummary = {
+  canDetail?: boolean
   id: number
   patientNo: string
   name: string
@@ -332,7 +333,7 @@ export default function Page({ user, creating = false }: { user: User; creating?
           setHistory(h)
           return
         }
-        if (fresh.role === 'ADMIN' || fresh.role === 'DOCTOR' || fresh.role === 'CASHIER') {
+        if (fresh.role === 'ADMIN' || fresh.role === 'DOCTOR') {
           const rows = await fetchList('')
           if (!cancelled) setList(rows)
         }
@@ -355,7 +356,7 @@ export default function Page({ user, creating = false }: { user: User; creating?
     setError('')
     setNotice('')
     try {
-      setList(await fetchList(keyword))
+      setList(me.role === 'CASHIER' && !keyword.trim() ? [] : await fetchList(keyword))
     } catch (err) {
       setError(describe(err))
     } finally {
@@ -492,6 +493,7 @@ export default function Page({ user, creating = false }: { user: User; creating?
               <h2>
                 <Search size={17} /> 检索患者档案
               </h2>
+              {me.role !== 'ADMIN' && <p className="hint mb-2">{me.role === 'DOCTOR' && '默认仅显示本人候诊或接诊患者。'}请按姓名、就诊卡号或手机号精确检索。</p>}
               <form className="pf-search" onSubmit={doSearch}>
                 <input
                   className="pf-input"
@@ -517,16 +519,16 @@ export default function Page({ user, creating = false }: { user: User; creating?
                           {row.phone ? ` · ${row.phone}` : ''}
                           {row.idCardMasked ? ` · 证件 ${row.idCardMasked}` : ''}
                         </div>
-                        <div style={{ marginTop: 6 }}>
+                        {row.allergyTags != null && <div style={{ marginTop: 6 }}>
                           <AllergyBadge tags={row.allergyTags} />
-                        </div>
+                        </div>}
                       </div>
-                      {canDetail && (
+                      {canDetail && row.canDetail !== false && (
                         <button className="textlink" onClick={() => chart(row.id)}>
                           患者全景
                         </button>
                       )}
-                      {canDetail ? (
+                      {canDetail && row.canDetail !== false ? (
                         <button
                           className="pf-btn"
                           type="button"
@@ -536,7 +538,7 @@ export default function Page({ user, creating = false }: { user: User; creating?
                           维护档案
                         </button>
                       ) : (
-                        <span className="pf-badge pf-muted">仅检索/建档</span>
+                        <span className="pf-badge pf-muted">{me.role === 'DOCTOR' ? '无接诊关系，仅供核对' : '仅检索/建档'}</span>
                       )}
                     </div>
                   ))

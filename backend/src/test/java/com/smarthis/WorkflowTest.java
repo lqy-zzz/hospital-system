@@ -131,11 +131,22 @@ class WorkflowTest extends IntegrationTest {
         }
     }
 
+    private void pastVisit(long patientId) {
+        db.sql(
+                        """
+insert into registration(reg_no,patient_id,schedule_id,dept_id,doctor_id,queue_number,reg_fee,status)
+values (?, ?,2,1,2,1,15.00,'COMPLETED')
+""")
+                .params("past-" + patientId, patientId)
+                .update();
+    }
+
     @Test
     void updatingAllergiesChangesTheNextAudit() throws Exception {
         var doctor = login("dr_zhang");
         String profile = "{\"name\":\"联调患者\",\"gender\":\"OTHER\",\"allergyTags\":\"%s\"}";
         long id = request(doctor, "/patients", profile.formatted(""), 200).path("id").asLong();
+        pastVisit(id);
         String audit = "{\"patientId\":" + id + ",\"items\":[{\"drugId\":1,\"qty\":1}]}";
         String url = "/api/v1/patients/" + id;
         var blocked = request(doctor, "/analytics/overview", null, 200).path("blocked");
@@ -307,6 +318,7 @@ class WorkflowTest extends IntegrationTest {
                         {"name":"测试患者","gender":"OTHER","allergyTags":"其他， 青霉素类 "}
                         """,
                         200);
+        pastVisit(profile.path("id").asLong());
         var result =
                 request(
                         token,

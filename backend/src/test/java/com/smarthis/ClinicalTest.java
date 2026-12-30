@@ -34,6 +34,17 @@ class ClinicalTest extends IntegrationTest {
     @BeforeEach
     void init() {
         mvc = MockMvcBuilders.webAppContextSetup(context).addFilters(security).build();
+        // 体征用例以医生已接诊过该患者为前提。
+        if (db.sql("select count(*) from registration where reg_no='vital-history'")
+                        .query(Integer.class)
+                        .single()
+                == 0)
+            db.sql(
+                            """
+insert into registration(reg_no,patient_id,schedule_id,dept_id,doctor_id,queue_number,reg_fee,status)
+values ('vital-history',1,1,1,2,1,15.00,'COMPLETED')
+""")
+                    .update();
     }
 
     private JsonNode request(String token, String path, String body, int code) throws Exception {

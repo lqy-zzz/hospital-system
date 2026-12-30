@@ -72,8 +72,7 @@ export default function Login({ onLogin }: { onLogin: (user: User) => void }) {
   }
 
   function forgot() {
-    const staffAccount = accounts.some(([id, , , key]) => id === username && key !== 'PATIENT')
-    switchTo(options?.patientSms && !staffAccount ? 'sms' : 'reset')
+    switchTo(options?.patientSms ? 'sms' : 'reset')
   }
 
   async function submit(e: FormEvent<HTMLFormElement>) {
@@ -133,6 +132,7 @@ export default function Login({ onLogin }: { onLogin: (user: User) => void }) {
           detail: { userId: session.user.id, patientId, reason: 'login' },
         }),
       )
+      if (session.user.role === 'CASHIER') history.replaceState({}, '', '/billing')
       onLogin(session.user)
     } catch (e) {
       setError((e as Error).message)
@@ -222,7 +222,7 @@ export default function Login({ onLogin }: { onLogin: (user: User) => void }) {
                       if (!sms) switchTo('sms')
                     }}
                   >
-                    患者短信验证
+                    手机号验证码
                   </button>
                   <button
                     type="button"
@@ -237,7 +237,7 @@ export default function Login({ onLogin }: { onLogin: (user: User) => void }) {
               )}
               {sms && (
                 <p className="access-help reset-help">
-                  仅限患者自助找回。模拟短信会显示在此页面，手机不会收到真实短信。
+                  患者和已审核员工可用绑定手机号找回。模拟验证码仅在本页显示。团队入口请使用最近注册或登录该账号的浏览器。管理员账号请联系系统维护人员。
                 </p>
               )}
               {mode === 'reset' && (

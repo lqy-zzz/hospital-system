@@ -29,4 +29,7 @@ public class DoctorSchedule {
     // 回填展示用，非表字段：前端无需再靠账号 ID 猜医生姓名
     @TableField(exist = false)
     public String doctorName;
+
+    @TableField(exist = false)
+    public String doctorOnDutyStatus;
 }

@@ -14,6 +14,7 @@ import {
   XCircle,
 } from 'lucide-react'
 import './departments.css'
+import { go } from '../../layouts/navigation'
 import { ApiError, get, post, type Patient, type User } from '../../api'
 
 type Dept = {
@@ -41,6 +42,7 @@ type Slot = {
   status: 'OPEN' | 'FULL' | 'CLOSED'
   version: number
   doctorName?: string | null
+  doctorOnDutyStatus: User['onDutyStatus']
 }
 
 type Reg = {
@@ -129,9 +131,18 @@ function messageOf(e: unknown) {
   return e instanceof Error ? e.message : '操作失败，请稍后重试'
 }
 
+const dutyLabels = { ON_DUTY: '在岗接诊', PAUSED: '暂停接诊', OFF_DUTY: '未打卡' }
+const duplicateMessage = '该患者在本日此时段已有有效挂号，请先完成就诊或退号'
+
+function PayNow() {
+  return <button type="button" className="solid mt-2 max-w-full whitespace-normal"
+    onClick={() => go('/billing')}>去缴费（缴费后进入医生队列）→</button>
+}
+
 export default function RegistrationPage({ user, clinic = 0 }: { user: User; clinic?: number }) {
   const isPatient = user.role === 'PATIENT'
   const isAdmin = user.role === 'ADMIN'
+  const cashier = user.role === 'CASHIER'
   const initialDate = localToday()
 
   const [departments, setDepartments] = useState<Dept[]>([])
@@ -246,12 +257,20 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
     const request = ++patientRequest.current
     const q = word.trim()
     setPatients([])
+    if (cashier && !q) return
     try {
       const list = await get<Patient[]>(`/patients${q ? `?keyword=${encodeURIComponent(q)}` : ''}`)
-      if (request === patientRequest.current) setPatients(list)
+      if (request === patientRequest.current) {
+        setPatients(list)
+        if (cashier) setPatient(prev => list.find(p => p.id === prev?.id))
+      }
     } catch (e) {
       if (request === patientRequest.current) throw e
     }
+  }
+
+  function refreshBooking() {
+    return Promise.allSettled([loadSchedules(), loadMine(), ...(cashier ? [searchPatients()] : [])])
   }
 
   // 409 只刷新受影响的资源，由操作者决定下一步；任何写操作都不自动重放。
@@ -273,7 +292,7 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
       setError(`冲突（409）：${messageOf(e)}${hint ? `。${hint}` : ''}`)
       if (refresh) {
         // loadMine 对员工账号不发起请求；代挂回执由 cancel() 就地清理。
-        await Promise.allSettled([loadSchedules(), loadMine()])
+        await refreshBooking()
       }
     } else if (code === 403) {
       setError(`无权限（403）：${messageOf(e)}`)
@@ -357,6 +376,7 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
       )
       return
     }
+    if (hasConflict(slot)) return setError(duplicateMessage)
     if (!window.confirm('确认给' + patient.name + '办理挂号，挂号费 ' + money(slot.regFee) + '？'))
       return
     setBusy(true)
@@ -370,9 +390,9 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
       setReceipt({ reg, slot })
       setIssued((prev) => [reg, ...prev])
       setNotice(
-        `挂号成功，队列号 ${reg.queueNumber}。已生成 ${money(reg.regFee)} 待缴挂号账单，请前往「收费结算」完成支付；未支付前医生无法叫号。`,
+        `挂号成功，队列号 ${reg.queueNumber}。已生成 ${money(reg.regFee)} 待缴挂号账单，请前往「${isPatient ? '我的缴费' : '收费结算'}」完成支付；未支付前医生无法叫号。`,
       )
-      await Promise.allSettled([loadSchedules(), loadMine()])
+      await refreshBooking()
     } catch (e) {
       await handleError(e)
     } finally {
@@ -390,7 +410,7 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
       setIssued((prev) => prev.map((item) => (item.id === cancelled.id ? cancelled : item)))
       setNotice(`挂号单 ${cancelled.regNo} 已退号，号源已回补；未缴账单作废，已缴账单已退款。`)
       if (receipt?.reg.id === cancelled.id) setReceipt(undefined)
-      await Promise.allSettled([loadSchedules(), loadMine()])
+      await refreshBooking()
     } catch (e) {
       await handleError(e, true, 'cancel')
     } finally {
@@ -453,6 +473,12 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
   }
 
   const records = isPatient ? mine : issued.filter((reg) => reg.patientId === patient?.id)
+  function hasConflict(slot:Slot) {
+    if (cashier && slot.workDate === initialDate)
+      return patient?.activeSlotsToday?.includes(slot.timeSlot) ?? false
+    return records.some(r => (r.status==='WAITING' || r.status==='IN_CONSULT') &&
+      r.workDate === slot.workDate && r.timeSlot === slot.timeSlot)
+  }
   const selectedSlot = receipt?.slot
   const receiptDept = receipt ? deptById.get(receipt.reg.deptId) : undefined
 
@@ -563,7 +589,7 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
             ) : (
               <div className="mt-4">
                 <p className="hint mb-3">
-                  收费员/管理员代挂须按姓名、卡号或手机号检索并明确选定患者档案，禁止用账号编号代替。
+                  {cashier ? '请按姓名、就诊卡号或手机号精确检索，核对后选择患者。' : '请检索并选定患者档案。'}
                 </p>
                 <div className="flex gap-2">
                   <input
@@ -604,7 +630,7 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                   </div>
                 )}
                 <div className="mt-3 grid gap-2 max-h-60 overflow-auto pr-1">
-                  {patients.length === 0 && <p className="hint">未检索到匹配的患者档案。</p>}
+                  {patients.length === 0 && (!cashier || keyword.trim()) && <p className="hint">未检索到匹配的患者档案。</p>}
                   {patients.map((p) => {
                     const chosen = patient?.id === p.id
                     return (
@@ -629,6 +655,8 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                             </span>
                           )}
                         </div>
+                        {cashier && <div className="hint mt-1">{p.phone}　{p.activeSlotsToday?.length ?
+                          '今日已有有效挂号（' + p.activeSlotsToday.map(s=>slotNames[s as Slot['timeSlot']]).join('、') + '），请勿重复代挂' : '今日暂无有效挂号'}</div>}
                         {p.allergyTags && (
                           <div className="text-xs text-amber-700 mt-1">过敏：{p.allergyTags}</div>
                         )}
@@ -674,10 +702,11 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                 </dl>
                 <div className="caution flex gap-2">
                   <WalletCards size={18} className="shrink-0 mt-0.5" />
-                  <span>
-                    已自动生成一笔 <b>待缴费</b>{' '}
-                    挂号账单，请前往「收费结算」缴费。支付前该单不会进入医生待诊队列，不可叫号；如需取消可在下方执行退号。
-                  </span>
+                  <div>
+                    {!isPatient ? '请前往「收费结算」缴纳挂号费，缴费后进入医生队列。' :
+                      !unpaidRegs ? '请到「我的缴费」核对账单状态。' :
+                        unpaidRegs.has(receipt.reg.id) ? <><p>挂号费待缴</p><PayNow /></> : '当前没有待缴挂号费。'}
+                  </div>
                 </div>
               </div>
             )}
@@ -749,6 +778,7 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                 const remain = Math.max(0, slot.remainQuota)
                 const usedPct = total > 0 ? Math.round(((total - remain) / total) * 100) : 100
                 const full = remain === 0 || slot.status !== 'OPEN'
+                const duplicate = hasConflict(slot)
                 const tight = !full && remain <= Math.max(1, Math.ceil(total * 0.2))
                 const bar = full ? 'bg-rose-500' : tight ? 'bg-amber-500' : 'bg-emerald-500'
                 const dept = deptById.get(slot.deptId)
@@ -765,6 +795,9 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                         </span>
                         <span className="text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-600">
                           {doctorName(slot.doctorId)}
+                        </span>
+                        <span className="badge" style={{color:slot.doctorOnDutyStatus==='ON_DUTY'?'#126534':slot.doctorOnDutyStatus==='PAUSED'?'#934500':'#525252',background:slot.doctorOnDutyStatus==='ON_DUTY'?'#defbe6':slot.doctorOnDutyStatus==='PAUSED'?'#fff2d9':'#e0e0e0'}}>
+                          {dutyLabels[slot.doctorOnDutyStatus] ?? '未打卡'}
                         </span>
                         {full && (
                           <span className="text-xs px-2 py-0.5 rounded bg-rose-50 text-rose-700">
@@ -809,9 +842,9 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                     <div className="w-full sm:w-[132px] shrink-0">
                       <button
                         className="primary"
-                        disabled={loading || busy || full || !patient}
+                        disabled={loading || busy || full || !patient || duplicate}
                         aria-label={
-                          full
+                          duplicate ? '同时段已挂号' : full
                             ? `无余号：${dept?.name ?? ''} ${slotNames[slot.timeSlot]}`
                             : '立即挂号'
                         }
@@ -821,8 +854,9 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                         onClick={() => void book(slot)}
                       >
                         <ClipboardPlus size={17} />
-                        {full ? '无余号' : '立即挂号'}
+                        {duplicate ? '同时段已挂号' : full ? '无余号' : '立即挂号'}
                       </button>
+                      {duplicate && <p className="hint mt-1">{duplicateMessage}</p>}
                     </div>
                   </article>
                 )
@@ -1019,6 +1053,7 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                       : `排班 #${reg.scheduleId}`}
                   </p>
                   <p className="hint mt-1 break-all">{reg.regNo}</p>
+                  {isPatient && reg.status === 'WAITING' && unpaidRegs?.has(reg.id) && <PayNow />}
                 </div>
                 {reg.status === 'WAITING' && confirmCancelId !== reg.id && (
                   <button

@@ -42,6 +42,13 @@ public class RegistrationServiceImpl implements RegistrationService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Registration book(long patientId, long scheduleId) {
+        // 同一患者不论挂哪个科、哪位医生，均先在档案行串行化，再检查日期和时段。
+        found(
+                db.sql("select id from patient_profile where id=? for update")
+                        .param(patientId)
+                        .query(Long.class)
+                        .optional()
+                        .orElse(null));
         var profile = found(patients.selectById(patientId));
         if (profile.userId != null) {
             // 与账号删除互斥。窗口单独建档的患者无需登录账号。
@@ -56,18 +63,20 @@ public class RegistrationServiceImpl implements RegistrationService {
         }
         var slot = found(schedules.selectById(scheduleId));
         require(!slot.workDate.isBefore(LocalDate.now()), 409, "排班已过期");
-        changed(schedules.book(scheduleId, slot.version));
-        // 上一步已对号源行加锁，同排班的并发挂号在此处被串行化，可安全判重：
-        // 同一患者在同一排班只允许持有一张有效挂号单，避免重复占号。
         require(
-                records.selectCount(
-                                new QueryWrapper<Registration>()
-                                        .eq("patient_id", patientId)
-                                        .eq("schedule_id", scheduleId)
-                                        .in("status", List.of("WAITING", "IN_CONSULT")))
-                        == 0,
+                db.sql(
+                                """
+select r.id from registration r join doctor_schedule s on s.id=r.schedule_id
+where r.patient_id=? and r.status in ('WAITING','IN_CONSULT')
+and s.work_date=? and s.time_slot=? limit 1
+""")
+                        .params(patientId, slot.workDate, slot.timeSlot)
+                        .query(Long.class)
+                        .optional()
+                        .isEmpty(),
                 409,
-                "该患者在本排班已有有效挂号，请先退号或改挂其他时段");
+                "该患者在本日此时段已有有效挂号，请先完成就诊或退号");
+        changed(schedules.book(scheduleId, slot.version));
         var reg = new Registration();
         reg.regNo = Actor.number("R");
         reg.patientId = patientId;
@@ -112,7 +121,7 @@ public class RegistrationServiceImpl implements RegistrationService {
             changed(
                     db.sql(
                                     "update billing_record set status='REFUNDED' where id=? and"
-                                        + " status='PAID'")
+                                            + " status='PAID'")
                             .param(bill.id)
                             .update());
         } else {

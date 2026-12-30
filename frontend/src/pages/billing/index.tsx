@@ -63,7 +63,7 @@ export default function Billing({ user }: { user: User }) {
   return (
     <>
       <div className="pagehead">
-        <h1>收费结算</h1>
+        <h1>{staff ? '收费结算' : '我的缴费'}</h1>
         <button
           className="outline-btn"
           disabled={busy}

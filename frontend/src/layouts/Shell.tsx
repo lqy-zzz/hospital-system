@@ -128,7 +128,7 @@ export default function Shell({ user, logout }: { user: User; logout: () => void
           ADMIN: '/analytics',
           PATIENT: '/registration',
           DOCTOR: '/queue',
-          CASHIER: '/registration',
+          CASHIER: '/billing',
         }[user.role],
     ) ?? visible[0]
   const active = visible.find((m) => m.path === path) ?? home
@@ -161,7 +161,7 @@ export default function Shell({ user, logout }: { user: User; logout: () => void
       get<typeof clinics>('/departments')
         .then((rows) => {
           if (request === revision) {
-            const active = rows.filter((r) => r.enabled && r.deptType === 'OUTPATIENT')
+            const active = rows.filter((r) => (r.enabled || (doctor && r.id === me.deptId)) && r.deptType === 'OUTPATIENT')
             setClinics(active)
             change(id => active.some(c => c.id === id) ? id : 0)
           }
@@ -190,7 +190,7 @@ export default function Shell({ user, logout }: { user: User; logout: () => void
       onClick={() => go(m.path)}
     >
       <m.icon size={18} />
-      {m.path === '/patients' && user.role === 'PATIENT' ? '我的档案' : m.name}
+      {m.path === '/patients' && user.role === 'PATIENT' ? '我的档案' : m.path === '/billing' && user.role === 'PATIENT' ? '我的缴费' : m.name}
     </button>
   ))
   return (
@@ -202,11 +202,14 @@ export default function Shell({ user, logout }: { user: User; logout: () => void
         <button className="wordmark" onClick={() => go(home.path)}>
           <Cross size={21} strokeWidth={3} /> SmartHIS <span>智慧门诊</span>
         </button>
-        <button className="clinic" aria-label="切换院区与诊室" onClick={() => show('clinic')}>
+        {doctor ? <div className="clinic" aria-label="本人所属科室">
+          <MapPin size={17} />
+          <span>总院门诊部 · {clinics.find(c => c.id === me.deptId)?.name ?? '未分配科室'}</span>
+        </div> : <button className="clinic" aria-label="切换院区与诊室" onClick={() => show('clinic')}>
           <MapPin size={17} />
           <span>总院门诊部 · {clinics.find((c) => c.id === clinic)?.name ?? '全部诊室'}</span>
           <ChevronDown size={14} />
-        </button>
+        </button>}
         <div className="grow" />
         {staff && (
           <>
@@ -300,7 +303,7 @@ export default function Shell({ user, logout }: { user: User; logout: () => void
               <div className="apps-grid">{nav}</div>
             </>
           )}
-          {popup === 'search' && <Finder cashier={user.role === 'CASHIER'} />}
+          {popup === 'search' && <Finder exact={doctor} cashier={user.role === 'CASHIER'} />}
           {popup === 'account' && (
             <>
               <h2>
@@ -318,7 +321,7 @@ export default function Shell({ user, logout }: { user: User; logout: () => void
               </button>
             </>
           )}
-          {popup === 'clinic' && (
+          {!doctor && popup === 'clinic' && (
             <>
               <h2>总院门诊部</h2>
               <p>选择当前工作诊室，医生队列仅显示本人排班。</p>

@@ -37,17 +37,21 @@ final class ConsultationGuard extends StaticMethodMatcherPointcutAdvisor {
 
     private static Object guardedCall(JdbcClient db, MethodInvocation call) {
         long doctorId = Actor.id();
-        db.sql("select id from sys_user where id=? for update")
-                .param(doctorId)
-                .query(Long.class)
-                .single();
+        var dept =
+                db.sql(
+                                "select dept_id from sys_user where id=? and role='DOCTOR' and"
+                                    + " enabled=1 for update")
+                        .param(doctorId)
+                        .query(Long.class)
+                        .optional();
+        BusinessException.require(dept.isPresent(), 403, "医生未分配科室或已停用");
         boolean busy =
                 db.sql(
                                 """
                                 select id from registration
-                                where doctor_id=? and status='IN_CONSULT' limit 1
+                                where doctor_id=? and dept_id=? and status='IN_CONSULT' limit 1
                                 """)
-                        .param(doctorId)
+                        .params(doctorId, dept.get())
                         .query(Long.class)
                         .optional()
                         .isPresent();

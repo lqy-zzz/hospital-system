@@ -44,6 +44,7 @@ public class VisitController {
                                 """
 select r.id,r.patient_id,p.name patient_name,r.queue_number,r.consult_end,r.dept_id
 from registration r join patient_profile p on r.patient_id=p.id join doctor_schedule d on d.id=r.schedule_id
+join sys_user u on u.id=r.doctor_id and u.dept_id=r.dept_id and u.enabled=1
 where r.doctor_id=? and d.work_date=current_date and r.status='COMPLETED' order by r.consult_end desc
 """)
                         .param(Actor.id())
@@ -61,6 +62,7 @@ where r.doctor_id=? and d.work_date=current_date and r.status='COMPLETED' order 
                 db.sql(
                                 """
 update registration set triage_priority=? where id=? and doctor_id=? and status='WAITING'
+and exists(select 1 from sys_user u where u.id=registration.doctor_id and u.dept_id=registration.dept_id)
 and schedule_id in (select id from doctor_schedule where work_date=current_date)
 and id in (select biz_id from billing_record where biz_type='REG' and status='PAID')
 """)

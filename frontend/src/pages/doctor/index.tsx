@@ -124,10 +124,17 @@ export default function Queue({
     [name, search] = useState(''),
     [overview, toggle] = useState(false)
   const serial = useRef(0)
-  async function load(message = '') {
+  const foreground = useRef(false)
+  const polling = useRef(false)
+  async function load(message = '', silent = false) {
+    if (silent && (foreground.current || polling.current || document.hidden)) return
+    if (silent) polling.current = true
+    else {
+      foreground.current = true
+      lock(true)
+      fail(message)
+    }
     const n = ++serial.current
-    lock(true)
-    fail(message)
     try {
       const [me, c, q, d, s] = await Promise.all([
         get<User>('/auth/me'),
@@ -142,27 +149,38 @@ export default function Queue({
       setQueue(q)
       setDone(d)
       setSummary(s)
+      if (silent) fail('')
     } catch (e) {
-      if (n === serial.current) {
+      if (n === serial.current && !silent) {
         setCurrent(undefined)
         fail((e as Error).message + '，请刷新后再叫号')
       }
     } finally {
-      if (n === serial.current) lock(false)
+      if (silent) polling.current = false
+      else if (n === serial.current) {
+        foreground.current = false
+        lock(false)
+      }
     }
   }
   useEffect(() => {
     const refresh = () => void load()
     refresh()
     window.addEventListener('his:duty', refresh)
-    const timer = setInterval(refresh, 60000)
+    const sync = () => void load('', true)
+    window.addEventListener('focus', sync)
+    document.addEventListener('visibilitychange', sync)
+    const timer = setInterval(sync, 10000)
     return () => {
       serial.current++
       window.removeEventListener('his:duty', refresh)
+      window.removeEventListener('focus', sync)
+      document.removeEventListener('visibilitychange', sync)
       clearInterval(timer)
     }
   }, [])
   async function call(row: DoctorQueueItem) {
+    foreground.current = true
     lock(true)
     const n = ++serial.current
     try {

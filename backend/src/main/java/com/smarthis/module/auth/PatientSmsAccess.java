@@ -11,14 +11,16 @@ import java.util.Set;
 class PatientSmsAccess {
     private static final Set<String> LOOPBACK = Set.of("127.0.0.1", "::1", "0:0:0:0:0:0:0:1");
     private final boolean enabled;
+    private final boolean training;
 
     PatientSmsAccess(Environment env) {
+        training = env.matchesProfiles("team", "test");
         boolean memoryDemo =
                 env.matchesProfiles("test")
                         && env.getProperty("spring.datasource.url", "").startsWith("jdbc:h2:mem:");
         enabled =
                 env.matchesProfiles("test", "dev", "team")
-                        && LOOPBACK.contains(env.getProperty("server.address", ""))
+                        && (training || LOOPBACK.contains(env.getProperty("server.address", "")))
                         && env.getProperty("smarthis.demo-sms", Boolean.class, memoryDemo);
     }
 
@@ -26,7 +28,8 @@ class PatientSmsAccess {
         String host = request.getServerName();
         return enabled
                 && LOOPBACK.contains(request.getRemoteAddr())
-                && (LOOPBACK.contains(host)
+                && (training
+                        || LOOPBACK.contains(host)
                         || "localhost".equalsIgnoreCase(host)
                         || "[::1]".equals(host));
     }
