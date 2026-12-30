@@ -16,6 +16,9 @@ join exam_schedule_plan s on s.exam_order_id=o.id
 where o.status='SCHEDULED' and (o.appointment_date is null or o.appointment_date<=current_date) and s.status in ('PENDING','CALLED')
 """;
 
+    static final String READY = "s.arrived_at>=current_date";
+    static final String PRIORITY = "b.paid_at,b.id,s.step_order,s.id";
+
     public static Map<Long, Integer> counts(JdbcClient db, long excludePatient) {
         var result = new HashMap<Long, Integer>();
         db.sql(

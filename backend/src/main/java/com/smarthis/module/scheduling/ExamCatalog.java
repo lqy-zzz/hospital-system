@@ -54,6 +54,9 @@ create table if not exists drug_batch (
         column(db, "exam_schedule_plan", "input_order", "int");
         column(db, "exam_schedule_plan", "finished_at", "datetime");
         column(db, "exam_schedule_plan", "technician_id", "bigint");
+        column(db, "exam_schedule_plan", "arrived_at", "datetime");
+        column(db, "exam_schedule_plan", "missed_at", "datetime");
+        column(db, "exam_schedule_plan", "call_round", "int not null default 0");
         column(db, "exam_schedule_plan", "called_at", "datetime");
         column(db, "exam_schedule_plan", "report_text", "varchar(2000)");
         column(db, "prescription", "reviewed_by", "bigint");

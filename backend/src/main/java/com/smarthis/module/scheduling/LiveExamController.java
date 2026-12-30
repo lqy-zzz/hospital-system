@@ -8,6 +8,7 @@ import com.smarthis.module.resource.*;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
@@ -58,7 +59,9 @@ public class LiveExamController {
             String patientName,
             String status,
             LocalDateTime paidAt,
-            Long technicianId) {}
+            Long technicianId,
+            boolean arrived,
+            boolean missed) {}
 
     @GetMapping("/tech/queue")
     @PreAuthorize("hasRole('TECH')")
@@ -67,13 +70,16 @@ public class LiveExamController {
                 db.sql(
                                 """
 select s.id,o.order_no,s.exam_name,(select name from patient_profile where id=o.patient_id) as patient_name,
-s.status,b.paid_at,s.technician_id
+s.status,b.paid_at,s.technician_id,
+case when s.arrived_at>=current_date then 1 else 0 end as arrived,
+case when s.missed_at is not null then 1 else 0 end as missed
 """
                                         + ExamQueues.PAID
                                         + """
  and s.dept_id=(select dept_id from sys_user where id=? and enabled=1 and on_duty_status='ON_DUTY' and duty_date=current_date)
- order by b.paid_at,b.id,s.step_order
-""")
+ order by case when s.status='CALLED' then 0 when s.arrived_at>=current_date then 1 else 2 end,
+"""
+                                        + ExamQueues.PRIORITY)
                         .param(Actor.id())
                         .query(Ticket.class)
                         .list());
@@ -170,29 +176,69 @@ where id=? and dept_id=? and status='CALLED' and technician_id=?
 
     @PostMapping("/tech/{id}/call")
     @PreAuthorize("hasRole('TECH')")
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public Result<?> call(@PathVariable long id) {
-        return process(id, null);
+        return process(id, Action.CALL, null);
     }
 
     @PostMapping("/tech/{id}/report")
     @PreAuthorize("hasRole('TECH')")
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public Result<?> report(
             @PathVariable long id, @jakarta.validation.Valid @RequestBody Report input) {
-        return process(id, input.text().strip());
+        return process(id, Action.REPORT, input.text().strip());
     }
 
     @PostMapping("/queue/{id}/complete")
     @PreAuthorize("hasRole('ADMIN')")
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public Result<?> complete(
             @PathVariable long id, @jakarta.validation.Valid @RequestBody Report input) {
-        return process(id, input.text().strip());
+        return process(id, Action.REPORT, input.text().strip());
     }
 
-    private Result<?> process(long id, String text) {
-        // 先锁就诊，再锁具体检查，串行处理同一挂号下多张申请单的最后一份报告。
+    @PostMapping("/steps/{id}/check-in")
+    @PreAuthorize("hasRole('PATIENT')")
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+    public Result<?> checkIn(@PathVariable long id) {
+        return process(id, Action.ARRIVE, null);
+    }
+
+    @PostMapping("/steps/{id}/leave")
+    @PreAuthorize("hasRole('PATIENT')")
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+    public Result<?> leave(@PathVariable long id) {
+        return process(id, Action.LEAVE, null);
+    }
+
+    @PostMapping("/tech/{id}/missed")
+    @PreAuthorize("hasRole('TECH')")
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+    public Result<?> missed(@PathVariable long id) {
+        return process(id, Action.MISSED, null);
+    }
+
+    private enum Action {
+        ARRIVE,
+        LEAVE,
+        MISSED,
+        CALL,
+        REPORT
+    }
+
+    private Result<?> process(long id, Action action, String text) {
+        // 先按患者串行化跨挂号、跨申请单的请求，再锁就诊和检查室。READ_COMMITTED 保证等待行锁后能读取上一个请求提交的状态。
+        long patient =
+                found(
+                        db.sql(
+                                        """
+select id from patient_profile where id=(select o.patient_id from exam_order o
+join exam_schedule_plan s on s.exam_order_id=o.id where s.id=?) for update
+""")
+                                .param(id)
+                                .query(Long.class)
+                                .optional()
+                                .orElse(null));
         var reg =
                 db.sql(
                                 """
@@ -202,21 +248,35 @@ join exam_schedule_plan s on s.exam_order_id=o.id where s.id=?) for update
                         .param(id)
                         .query(Long.class)
                         .optional();
-        if (Actor.is("TECH"))
+        if (Actor.is("PATIENT")) {
             require(
-                    db.sql(
-                                    """
-select u.id from sys_user u join department d on d.id=u.dept_id
-where u.id=? and u.enabled=1 and d.enabled=1 and d.dept_type='EXAM'
-and u.on_duty_status='ON_DUTY' and u.duty_date=current_date
-and d.id=(select dept_id from exam_schedule_plan where id=?) for update
-""")
-                            .params(Actor.id(), id)
+                    db.sql("select id from patient_profile where id=? and user_id=? for update")
+                            .params(patient, Actor.id())
                             .query(Long.class)
                             .optional()
                             .isPresent(),
                     403,
-                    "请先上班打卡，仅可操作本人检查室的项目");
+                    "仅可操作本人检查项目");
+        }
+        if (action != Action.LEAVE) {
+            long dept =
+                    found(
+                            db.sql(
+                                            "select id from department where id=(select dept_id"
+                                                + " from exam_schedule_plan where id=?) for update")
+                                    .param(id)
+                                    .query(Long.class)
+                                    .optional()
+                                    .orElse(null));
+            if (Actor.is("TECH")) {
+                require(
+                        ExamStaff.onDuty(db, dept).contains(Actor.id()),
+                        403,
+                        "请先上班打卡，仅可操作本人检查室的项目");
+            } else if (action == Action.ARRIVE) {
+                require(!ExamStaff.onDuty(db, dept).isEmpty(), 409, "检查室当前无人值班，请稍后签到");
+            }
+        }
         long order =
                 found(
                         db.sql("select o.id " + ExamQueues.PAID + " and s.id=? for update")
@@ -224,9 +284,45 @@ and d.id=(select dept_id from exam_schedule_plan where id=?) for update
                                 .query(Long.class)
                                 .optional()
                                 .orElse(null));
+        if (action == Action.LEAVE) {
+            changed(
+                    db.sql(
+                                    "update exam_schedule_plan set arrived_at=null where id=? and"
+                                            + " status='PENDING' and arrived_at>=current_date")
+                            .param(id)
+                            .update());
+            return Result.ok(true);
+        }
+        if (action == Action.MISSED) {
+            changed(
+                    db.sql(
+                                    """
+update exam_schedule_plan set status='PENDING',arrived_at=null,missed_at=current_timestamp,
+technician_id=null,called_at=null,handover_from=null,handover_at=null
+where id=? and status='CALLED' and technician_id=?
+""")
+                            .params(id, Actor.id())
+                            .update());
+            return Result.ok(true);
+        }
+        var step = found(plans.selectById(id));
+        if (action != Action.REPORT || !"CALLED".equals(step.status)) {
+            require(
+                    db.sql(
+                                    """
+select s.id from exam_order o join exam_schedule_plan s on s.exam_order_id=o.id
+where o.patient_id=? and o.status='SCHEDULED' and s.id<>?
+and (s.status='CALLED' or (s.status='PENDING' and s.arrived_at>=current_date)) limit 1 for update
+""")
+                            .params(patient, id)
+                            .query(Long.class)
+                            .optional()
+                            .isEmpty(),
+                    409,
+                    "已有其他检查签到或正在检查，请先撤销签到或完成检查");
+        }
         var rows =
                 plans.selectList(new QueryWrapper<ExamSchedulePlan>().eq("exam_order_id", order));
-        var step = found(plans.selectById(id));
         for (var edge :
                 edges.selectList(
                         new QueryWrapper<ExamDependency>().eq("after_exam_code", step.examCode))) {
@@ -238,12 +334,37 @@ and d.id=(select dept_id from exam_schedule_plan where id=?) for update
                             "请先完成前置项目并满足间隔要求");
                 }
         }
-        if (text == null) {
+        if (action == Action.ARRIVE) {
+            changed(
+                    db.sql(
+                                    """
+update exam_schedule_plan set arrived_at=current_timestamp,missed_at=null
+where id=? and status='PENDING' and (arrived_at is null or arrived_at<current_date)
+""")
+                            .param(id)
+                            .update());
+            return Result.ok(true);
+        }
+        if (action == Action.CALL) {
+            var first =
+                    db.sql(
+                                    "select s.id "
+                                            + ExamQueues.PAID
+                                            + " and s.dept_id=? and s.status='PENDING' and "
+                                            + ExamQueues.READY
+                                            + " order by "
+                                            + ExamQueues.PRIORITY
+                                            + " limit 1")
+                            .param(step.deptId)
+                            .query(Long.class)
+                            .optional();
+            require(first.isPresent() && first.get() == id, 409, "仅可按缴费顺序叫号已签到的患者，请刷新队列");
             changed(
                     db.sql(
                                     "update exam_schedule_plan set"
-                                        + " status='CALLED',technician_id=?,called_at=current_timestamp"
-                                        + " where id=? and status='PENDING'")
+                                        + " status='CALLED',technician_id=?,call_round=call_round+1,called_at=current_timestamp"
+                                        + " where id=? and status='PENDING' and"
+                                        + " arrived_at>=current_date")
                             .params(Actor.id(), id)
                             .update());
             return Result.ok(true);
@@ -290,13 +411,26 @@ and not exists(select 1 from exam_order where reg_id=? and status in ('PENDING_P
         return (int) Math.max(0, (millis + 59999) / 60000);
     }
 
-    record Visit(long stepId, long patientId, long deptId, int serviceMinutes) {}
+    record Visit(long stepId, long patientId, long deptId, int serviceMinutes, String state) {}
+
+    record Arrival(long id, String state, String reason) {}
+
+    private static class Load {
+        final Set<Long> people = new HashSet<>();
+        int minutes;
+
+        void add(Visit v) {
+            people.add(v.patientId());
+            minutes += v.serviceMinutes();
+        }
+    }
 
     record Route(
             SchedulingService.Plan plan,
             List<Department> rooms,
             int unpaid,
-            List<String> fasting) {}
+            List<String> fasting,
+            Map<String, Arrival> arrivals) {}
 
     @GetMapping("/my-route")
     @PreAuthorize("hasRole('PATIENT')")
@@ -318,28 +452,42 @@ and not exists(select 1 from exam_order where reg_id=? and status in ('PENDING_P
                         .single();
         var visits =
                 db.sql(
-                                "select s.id as step_id,o.patient_id,s.dept_id,s.service_minutes "
+                                """
+select s.id as step_id,o.patient_id,s.dept_id,s.service_minutes,
+case when s.status='CALLED' then 'CALLED' when s.arrived_at>=current_date then 'READY'
+when s.missed_at is not null then 'MISSED' else 'RESERVED' end as state
+"""
                                         + ExamQueues.PAID
-                                        + " order by b.paid_at,b.id,s.step_order")
+                                        + " order by case when s.status='CALLED' then 0 else 1 end,"
+                                        + ExamQueues.PRIORITY)
                         .query(Visit.class)
                         .list();
-        Set<Long> mine = new HashSet<>();
-        Map<Long, Set<Long>> ahead = new HashMap<>();
-        Map<Long, Integer> minutes = new HashMap<>(),
-                wait = new HashMap<>(),
-                count = new HashMap<>();
+        var states = new HashMap<Long, String>();
+        var reserved = new HashMap<Long, Load>();
+        var onsite = new HashMap<Long, Load>();
+        var wait = new HashMap<Long, Integer>();
+        var count = new HashMap<Long, Integer>();
+        Long current = null;
         for (var v : visits) {
-            var people = ahead.computeIfAbsent(v.deptId(), d -> new HashSet<>());
+            boolean called = v.state().equals("CALLED");
+            boolean active = called || v.state().equals("READY");
+            var all = reserved.computeIfAbsent(v.deptId(), d -> new Load());
+            var ready = onsite.computeIfAbsent(v.deptId(), d -> new Load());
             if (v.patientId() == patient) {
-                mine.add(v.stepId());
-                count.put(v.stepId(), people.size());
-                wait.put(v.stepId(), minutes.getOrDefault(v.deptId(), 0));
+                if (active && current == null) current = v.stepId();
+                states.put(v.stepId(), v.state());
+                var ahead = active ? ready : all;
+                count.put(v.stepId(), called ? 0 : ahead.people.size());
+                wait.put(v.stepId(), called ? 0 : ahead.minutes);
             } else {
-                people.add(v.patientId());
-                minutes.merge(v.deptId(), v.serviceMinutes(), Integer::sum);
+                if (!v.state().equals("MISSED")) all.add(v);
+                if (active) ready.add(v);
             }
         }
-        if (mine.isEmpty()) return Result.ok(new Route(null, List.of(), unpaid, List.of()));
+        var mine = states.keySet();
+        if (mine.isEmpty())
+            return Result.ok(new Route(null, List.of(), unpaid, List.of(), Map.of()));
+        var arrivals = new LinkedHashMap<String, Arrival>();
         var rows =
                 plans.selectList(
                         new QueryWrapper<ExamSchedulePlan>()
@@ -378,8 +526,10 @@ and pending_review=0 and on_duty_status='ON_DUTY' and duty_date=current_date and
         for (var s : rows) {
             if (!mine.contains(s.id)) continue;
             var room = found(rooms.get(s.deptId));
-            require(room.enabled, 409, "检查室已暂停服务，请联系窗口核对");
-            require(staffed.contains(room.id), 409, room.name + "当前无在岗医技人员，请先联系窗口，暂勿前往");
+            if (current == null) {
+                require(room.enabled, 409, "检查室已暂停服务，请联系窗口核对");
+                require(staffed.contains(room.id), 409, room.name + "当前无在岗医技人员，请先联系窗口，暂勿前往");
+            }
             if (usedRooms.putIfAbsent(room.id, room) == null)
                 room.currentQueueCount = count.get(s.id);
             var source = found(catalog.get(s.examCode));
@@ -407,6 +557,9 @@ and pending_review=0 and on_duty_status='ON_DUTY' and duty_date=current_date and
                             }
                         }
                 }
+            String reason =
+                    !before.isEmpty() ? "请先完成前置检查" : delay > 0 ? "还需间隔 " + delay + " 分钟" : "";
+            arrivals.put(item.examCode, new Arrival(s.id, states.get(s.id), reason));
             nodes.put(
                     item.examCode,
                     new SchedulingService.Node(
@@ -415,9 +568,11 @@ and pending_review=0 and on_duty_status='ON_DUTY' and duty_date=current_date and
         require(!nodes.isEmpty() && nodes.size() == mine.size(), 409, "检查状态已更新，请刷新");
         return Result.ok(
                 new Route(
-                        SchedulingService.calculate(new ArrayList<>(nodes.keySet()), nodes),
+                        SchedulingService.calculate(
+                                new ArrayList<>(nodes.keySet()), nodes, names.get(current)),
                         new ArrayList<>(usedRooms.values()),
                         unpaid,
-                        fasting));
+                        fasting,
+                        arrivals));
     }
 }

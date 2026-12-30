@@ -147,7 +147,7 @@ class WorkflowTest extends IntegrationTest {
             db.sql("update patient_profile set user_id=null where user_id=6").update();
             db.sql(
                             "insert into patient_profile(user_id,patient_no,name,gender)"
-                                + " values(6,'DUTY-FRESH','打卡联测','OTHER')")
+                                    + " values(6,'DUTY-FRESH','打卡联测','OTHER')")
                     .update();
             long patientId =
                     db.sql("select id from patient_profile where user_id=6")
@@ -1021,6 +1021,139 @@ values ('live-first',1,2,'EXAM',80001,50,'PAID','2026-10-01 08:00:00'),
         }
     }
 
+    private void race(String a, String pathA, String b, String pathB) throws Exception {
+        var start = new java.util.concurrent.CountDownLatch(2);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var results = new ArrayList<java.util.concurrent.Future<Integer>>();
+            for (var attempt : List.of(List.of(a, pathA), List.of(b, pathB))) {
+                results.add(
+                        pool.submit(
+                                () -> {
+                                    start.countDown();
+                                    start.await();
+                                    return mvc.perform(
+                                                    post("/api/v1" + attempt.get(1))
+                                                            .header(
+                                                                    "Authorization",
+                                                                    "Bearer " + attempt.get(0))
+                                                            .contentType("application/json")
+                                                            .content("{}"))
+                                            .andReturn()
+                                            .getResponse()
+                                            .getStatus();
+                                }));
+            }
+            assertThat(List.of(results.getFirst().get(), results.getLast().get()))
+                    .containsExactlyInAnyOrder(200, 409);
+        }
+    }
+
+    @RepeatedTest(5)
+    void arrivalAcrossVisitsSerializesAndMissedPatientsKeepPriority() throws Exception {
+        var patient = login("patient1");
+        String steps = "/scheduling/steps/", tech = "/scheduling/tech/";
+        try {
+            for (int dept : List.of(5, 6)) {
+                db.sql(
+                                """
+insert into sys_user(username,password_hash,real_name,role,dept_id,on_duty_status,duty_date)
+select ?,password_hash,'签到测试','TECH',?,'ON_DUTY',current_date from sys_user where username='patient1'
+""")
+                        .params("arrival-tech-" + dept, dept)
+                        .update();
+            }
+            db.sql(
+                            """
+insert into sys_user(username,password_hash,real_name,role)
+select 'arrival-second',password_hash,'第二位','PATIENT' from sys_user where username='patient1'
+""")
+                    .update();
+            db.sql(
+                            "update patient_profile set user_id=(select id from sys_user where"
+                                    + " username='arrival-second') where id=2 and user_id is null")
+                    .update();
+            var second = login("arrival-second");
+            var ct = login("arrival-tech-5");
+            var ecg = login("arrival-tech-6");
+            db.sql(
+                            """
+insert into exam_order(id,order_no,reg_id,patient_id,doctor_id,total_amount,status)
+values (86001,'arrival-1',86001,1,2,50,'SCHEDULED'),(86002,'arrival-2',86002,1,2,60,'SCHEDULED'),
+(86003,'arrival-3',86003,2,2,50,'SCHEDULED')
+""")
+                    .update();
+            db.sql(
+                            """
+insert into exam_schedule_plan(id,exam_order_id,step_order,input_order,exam_code,exam_name,dept_id,floor_no,service_minutes)
+values (87001,86001,1,1,'CT_CHEST','胸部检查',5,1,6),(87002,86002,1,1,'ECG','心电图',6,2,5),
+(87003,86003,1,1,'CT_CHEST','胸部检查',5,1,6)
+""")
+                    .update();
+            db.sql(
+                            """
+insert into billing_record(bill_no,reg_id,patient_id,biz_type,biz_id,amount,status,paid_at)
+values ('arrival-1',86001,1,'EXAM',86001,50,'PAID','2026-10-01 08:00:00'),
+('arrival-2',86002,1,'EXAM',86002,60,'PAID','2026-10-01 08:01:00'),
+('arrival-3',86003,2,'EXAM',86003,50,'PAID','2026-10-01 08:02:00')
+""")
+                    .update();
+            request(second, steps + "87001/check-in", "{}", 403);
+            request(ct, steps + "87001/check-in", "{}", 403);
+            race(patient, steps + "87001/check-in", patient, steps + "87002/check-in");
+            var route = request(patient, "/scheduling/my-route", null, 200);
+            var first = route.path("plan").path("steps").get(0).path("examCode").asString();
+            var active = route.path("arrivals").path(first);
+            assertThat(active.path("state").asString()).isEqualTo("READY");
+            race(ct, tech + "87001/call", ecg, tech + "87002/call");
+            boolean isCt = active.path("id").asLong() == 87001;
+            request(patient, steps + (isCt ? 87002 : 87001) + "/check-in", "{}", 409);
+            request(isCt ? ct : ecg, tech + active.path("id").asLong() + "/missed", "{}", 200);
+            request(second, steps + "87003/check-in", "{}", 200);
+            assertThat(
+                            request(second, "/scheduling/my-route", null, 200)
+                                    .path("plan")
+                                    .path("steps")
+                                    .get(0)
+                                    .path("queueAhead")
+                                    .asInt())
+                    .isZero();
+            request(ct, tech + "87003/call", "{}", 200);
+            request(patient, steps + "87001/check-in", "{}", 200);
+            assertThat(
+                            request(patient, "/scheduling/my-route", null, 200)
+                                    .path("plan")
+                                    .path("steps")
+                                    .get(0)
+                                    .path("queueAhead")
+                                    .asInt())
+                    .isOne();
+            request(ct, tech + "87003/missed", "{}", 200);
+            request(second, steps + "87003/check-in", "{}", 200);
+            request(ct, tech + "87003/call", "{}", 409);
+            db.sql("update exam_schedule_plan set arrived_at='2020-01-01 10:00:00' where id=87001")
+                    .update();
+            request(ct, tech + "87001/call", "{}", 409);
+            request(patient, steps + "87001/check-in", "{}", 200);
+            request(ct, tech + "87001/call", "{}", 200);
+        } finally {
+            db.sql(
+                            "delete from billing_record where bill_no in"
+                                    + " ('arrival-1','arrival-2','arrival-3')")
+                    .update();
+            db.sql("delete from exam_schedule_plan where exam_order_id between 86001 and 86003")
+                    .update();
+            db.sql("delete from exam_order where id between 86001 and 86003").update();
+            db.sql(
+                            "update patient_profile set user_id=null where id=2 and user_id=(select"
+                                    + " id from sys_user where username='arrival-second')")
+                    .update();
+            db.sql(
+                            "delete from sys_user where username in"
+                                    + " ('arrival-second','arrival-tech-5','arrival-tech-6')")
+                    .update();
+        }
+    }
+
     private void staffRooms() {
         db.sql(
                         """
@@ -1127,6 +1260,12 @@ from department d where d.dept_type='EXAM' and not exists (
             request(other, step + "/call", "{}", 403);
             request(tech, step + "/report", report, 409);
             request(tech, "/scheduling/tech/duty", "{\"onDuty\":false}", 409);
+            var arrival = step.replace("/tech/", "/steps/");
+            request(tech, step + "/call", "{}", 409);
+            request(patient, arrival + "/check-in", "{}", 200);
+            request(patient, arrival + "/check-in", "{}", 409);
+            request(patient, arrival + "/leave", "{}", 200);
+            request(patient, arrival + "/check-in", "{}", 200);
             var action = "/scheduling/orders/" + firstExam.path("orderId").asLong();
             request(patient, action + "/refund", "{\"reason\":\"改约\"}", 403);
             request(
@@ -1134,6 +1273,7 @@ from department d where d.dept_type='EXAM' and not exists (
                     action + "/reschedule",
                     "{\"date\":\"" + java.time.LocalDate.now().plusDays(1) + "\"}",
                     200);
+            request(patient, arrival + "/check-in", "{}", 404);
             assertThat(request(tech, queue, null, 200).size()).isZero();
             assertThat(
                             request(patient, journey, null, 200)
@@ -1152,10 +1292,23 @@ from department d where d.dept_type='EXAM' and not exists (
             request(patient, "/scheduling/my-route", null, 409);
             request(tech, step + "/call", "{}", 403);
             request(tech, "/scheduling/tech/duty", "{\"onDuty\":true}", 200);
+            request(tech, step + "/call", "{}", 409);
+            request(patient, arrival + "/check-in", "{}", 200);
+            request(tech, step + "/call", "{}", 200);
+            var firstCall = request(patient, "/scheduling/alerts", null, 200).toString();
+            request(patient, arrival + "/leave", "{}", 409);
+            request(other, step + "/missed", "{}", 403);
+            request(tech, step + "/missed", "{}", 200);
+            assertThat(request(patient, "/scheduling/alerts", null, 200).toString())
+                    .contains("请重新签到");
+            assertThat(request(tech, queue, null, 200).get(0).path("missed").asBoolean()).isTrue();
+            request(tech, step + "/report", report, 409);
+            request(patient, arrival + "/check-in", "{}", 200);
             request(tech, step + "/call", "{}", 200);
             request(tech, step + "/call", "{}", 409);
             assertThat(request(patient, "/scheduling/alerts", null, 200).toString())
-                    .contains("已叫号");
+                    .contains("已叫号")
+                    .isNotEqualTo(firstCall);
             db.sql(
                             "insert into sys_user(username,password_hash,real_name,role) select"
                                 + " 'fixture-alert',password_hash,'提醒测试','PATIENT' from sys_user"
@@ -1197,6 +1350,7 @@ from department d where d.dept_type='EXAM' and not exists (
             step =
                     "/scheduling/tech/"
                             + request(other, queue, null, 200).get(0).path("id").asLong();
+            request(patient, step.replace("/tech/", "/steps/") + "/check-in", "{}", 200);
             request(other, step + "/call", "{}", 200);
             request(other, step + "/report", report, 200);
             assertThat(request(doctor, "/doctor/queue", null, 200).get(0).path("status").asString())

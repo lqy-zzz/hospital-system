@@ -74,10 +74,11 @@ case when r.status='IN_CONSULT' then concat(d.name,' 已叫号，请到诊室') 
 from registration r join department d on d.id=r.dept_id join patient_profile p on p.id=r.patient_id
 where p.user_id=:uid and r.status in ('IN_CONSULT','RETURN_WAIT')
 union all
-select concat('exam-',s.id,'-',s.status),
-case when s.status='CALLED' then concat(d.name,' 已叫号，请前往检查') else concat(s.exam_name,' 报告已发布') end
+select concat('exam-',s.id,'-',s.status,'-',s.call_round),
+case when s.status='PENDING' then concat(d.name,' 未到场，已保留排队资格，到达后请重新签到')
+when s.status='CALLED' then concat(d.name,' 已叫号，请前往检查') else concat(s.exam_name,' 报告已发布') end
 from exam_schedule_plan s join exam_order o on o.id=s.exam_order_id join patient_profile p on p.id=o.patient_id join department d on d.id=s.dept_id
-where p.user_id=:uid and (s.status='CALLED' or (s.status='DONE' and s.finished_at>=current_date))
+where p.user_id=:uid and ((s.status='PENDING' and s.missed_at is not null and o.status='SCHEDULED') or s.status='CALLED' or (s.status='DONE' and s.finished_at>=current_date))
 union all
 select concat('rx-',r.id),case when r.pharmacy_type='TCM' then '请到中药房取药' else '请到西药房取药' end
 from prescription r join patient_profile p on p.id=r.patient_id where r.status='PAID' and p.user_id=:uid
@@ -116,7 +117,9 @@ where p.user_id=? and r.status<>'CANCELLED' order by r.id desc
                                 """
 select s.id,o.reg_id,s.exam_name,d.name as room,coalesce(s.order_price,case when (select count(*) from exam_schedule_plan h where h.exam_order_id=o.id)=1
     then o.total_amount end) as price,s.floor_no,
-case when o.status='PENDING_PAY' then o.status when s.status='PENDING' and o.appointment_date>current_date then 'RESCHEDULED' else s.status end as status,
+case when o.status='PENDING_PAY' then o.status when s.status='PENDING' and o.appointment_date>current_date then 'RESCHEDULED'
+when s.status='PENDING' and s.arrived_at>=current_date then 'READY'
+when s.status='PENDING' and s.missed_at is not null then 'MISSED' else s.status end as status,
 s.report_text,s.finished_at,u.real_name as reporter,o.id as order_id,o.appointment_date,o.refund_amount
 from exam_order o join patient_profile p on o.patient_id=p.id
 join exam_schedule_plan s on o.id=s.exam_order_id join department d on d.id=s.dept_id

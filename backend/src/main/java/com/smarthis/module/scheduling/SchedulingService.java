@@ -176,6 +176,20 @@ public class SchedulingService {
     }
 
     static Plan calculate(List<String> codes, Map<String, Node> nodes) {
+        return calculate(codes, nodes, null);
+    }
+
+    static Plan calculate(List<String> codes, Map<String, Node> nodes, String current) {
+        // 签到后固定当前项目，两条路线均从同一检查室出发，只优化剩余项目。
+        var path = new ArrayList<Step>();
+        var done = new HashSet<String>();
+        if (current != null) {
+            codes = new ArrayList<>(codes);
+            codes.remove(current);
+            codes.addFirst(current);
+            path.add(nodes.get(current).next(nodes, path, false));
+            done.add(current);
+        }
         // 对照组按输入顺序计时，仅供比较，不作为可执行路线。
         List<Step> naive = new ArrayList<>();
         List<Step> legalInput = new ArrayList<>();
@@ -188,7 +202,7 @@ public class SchedulingService {
             }
             naive.add(node.next(nodes, naive, false));
         }
-        var best = new Search(nodes).solve(new ArrayList<>(), new HashSet<>());
+        var best = new Search(nodes).solve(path, done);
         // 即使扩展目录后搜索预算耗尽，合法的输入顺序也可作为保底路线。
         if (legalInput != null
                 && legalInput.getLast().endOffsetMin() < best.getLast().endOffsetMin())

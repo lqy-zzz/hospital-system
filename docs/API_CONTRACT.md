@@ -202,11 +202,13 @@ async function saveMyProfile(update: PatientUpdate) {
 |---|---|---|
 | GET /admin/exams | 管理员 | 返回全部项目、依赖与启用的检查室。医生开单使用 GET /scheduling/exam-items，只展示启用项目 |
 | POST /admin/exams | 管理员 | 新增时不传 id。编辑须传 id，编码 examCode 不可变。提供 name、category、deptId、durationMinutes、prepMinutes、requiresFasting、price、enabled 及完整的 prerequisites 数组。每个条件含 beforeExamCode、minGapMinutes、reason。拒绝循环、重复及无效依赖。同单同时开具时才应用依赖。未完单限制更改地点和前置条件。停用不删除原单 |
-| GET /scheduling/my-route | 患者 | 从登录态解析本人，不接受指定患者或模拟人数。返回 plan、rooms、unpaid、fasting。无待检查项目时 plan 为空。未付费单仅提示缴费，支付后跨单汇总，完成后移出。每 10 秒和切回前台刷新 |
+| GET /scheduling/my-route | 患者 | 从登录态解析本人，不接受指定患者或模拟人数。返回 plan、rooms、unpaid、fasting、arrivals。arrivals 按路线内的 examCode（含跨单重名后缀）索引，值含明细 id、state（RESERVED 保留资格、READY 已签到、CALLED 已叫号、MISSED 未到场）和暂不可签到的原因 reason。无待检查项目时 plan 为空。未付费单仅提示缴费，支付后跨单汇总，完成后移出。每 10 秒和切回前台刷新 |
 | GET /scheduling/queue | 管理员 | 按缴费时间、账单编号及步骤查询已缴费待检查明细 |
 | POST /scheduling/queue/{id}/complete | 管理员 | 管理员补录须传 {"text":"实训检查报告"}。id 为明细编号。核对前置项目和最小间隔后将明细标为 DONE。最后一项完成时整单改为 DONE。禁止重复确认 |
 
-检查费缴清视为进入各相关检查室的业务队列，未接入现场签到设备。前方人数按同室更早缴费、未完成的其他患者去重，等待工作量按其未完成项目时长合计。同一时刻对比医生开单顺序与满足同单依赖、间隔、准备时间、步行时间的推荐路线。大组合采用有搜索预算的剪枝求解。传统顺序仅作比较。已保存的开单时估计不随实时队列改写。
+检查费缴清保留各项目的排队资格。患者在检查室自行确认到达，不采集位置。预约当日及之后可签到，未叫号的签到在次日失效。按患者锁定，跨挂号、跨申请单同时最多一项已签到或已叫号。撤销、标记未到场、改约或退费释放签到。未到场、撤销、跨日未签到均不改变账单和原顺序，重新签到后在未叫号者中恢复原位置。已叫号持续到报告发布或负责人标记未到场。我的就诊中 READY、MISSED 均为待检查明细的展示状态，仍可改约。
+
+签到前按同室更早缴费的待检项目估算，剔除已标记未到场者。签到后当前项固定在两条路线首位，仅计入更早缴费且已签到者。两种估算都优先计入其他已叫号的患者，按患者去重、按项目累计时长。同一时刻对比医生开单顺序与满足同单依赖、间隔、准备时间、步行时间的推荐路线。大组合采用有搜索预算的剪枝求解。传统顺序仅作比较。已保存的开单时估计不随实时队列改写。
 
 管理员保留原有模拟试算和队列调整。模拟人数不进入患者的实时路线。以下默认耗时为演示库对照数据。
 
@@ -289,8 +291,11 @@ async function saveMyProfile(update: PatientUpdate) {
 | 方法与路径 | 访问角色 | 请求和结果 |
 |---|---|---|
 | GET /scheduling/journey | 患者 | 只返回本人 visits、exams、prescriptions。挂号费与诊疗状态分开。检查含地点、报告、签发人和完成时间，处方排除已撤销、被替换和被拦截的版本 |
-| GET /scheduling/tech/queue | 医技人员 TECH | 按缴费时间列出本人检查室的已付项目，含明细 id、患者姓名、单号、项目、状态和叫号人编号 |
-| POST /scheduling/tech/{id}/call | 医技人员 | 空对象。检查前置约束和间隔，通过后将 PENDING 改为 CALLED |
+| GET /scheduling/tech/queue | 医技人员 TECH | 先列已叫号、再列当日已签到、最后列保留资格的项目。含明细 id、患者姓名、单号、项目、状态、叫号人编号、arrived 和 missed |
+| POST /scheduling/steps/{id}/check-in | 患者本人 | 空对象。到期已缴、前置检查及间隔满足、检查室有人在岗时可签到。重复签到或已有进行中的检查返回 409 |
+| POST /scheduling/steps/{id}/leave | 患者本人 | 空对象。只允许撤销当日未叫号的签到 |
+| POST /scheduling/tech/{id}/call | 本室在岗医技 | 空对象。限已签到且在缴费时间、账单编号、步骤、明细编号排序中排首位者，重新检查前置约束和间隔，通过后将 PENDING 改为 CALLED |
+| POST /scheduling/tech/{id}/missed | 当前负责的在岗医技 | 空对象。仅本人负责的已叫号项目可退回 PENDING，清除签到与本次叫号归属，记录未到场时间，保留排队资格 |
 | POST /scheduling/tech/{id}/report | 当前负责的在岗医技人员 | {"text":"虚构实训报告"}，非空且最多 2000 字符。保存报告和签发时间并置为 DONE，不能重复发布 |
 | GET /pharmacy/reviews | 药师 | 返回待审处方数组。每条含 context、prescription 和 items，展示姓名、就诊卡号、过敏史、诊断、开方医生、药品与用法 |
 | POST /pharmacy/reviews/{id} | 药师 | {"approve":true,"reason":""}，审核意见最多 500 字符。退回必须填原因。仅 PENDING_REVIEW 可审核，重复处理返回 409 |
@@ -309,7 +314,7 @@ async function saveMyProfile(update: PatientUpdate) {
 - `GET /departments` 的门诊排队人数为当天已缴挂号费且候诊的患者与待复诊患者的去重人数。已叫号、未付款、退号和完诊均不占候诊队列。团队运营看板使用实际门诊及检查队列，独立演示看板仍支持模拟。
 - `POST /departments` 新增 `amMinutes`（30–300）、`pmMinutes`（30–240）、`returnPercent`（0–50），默认分别为 180、180、10。自动排班按扣除预留时间后的班长除以医生近 28 天本科接诊均值向下取整，最少 1 号。取 2–120 分钟的完诊样本，少于 3 次用科室均值，否则向上取整并限制在科室均值的半倍至两倍之间。历史需求可下调放号量。已有号源总量不重算。
 - `GET /schedules` 返回 `expired` 和 `endTime`。上午 08 点、下午 14 点开始，夜诊 21 点截止。截止时刻起新排班、挂号、补缴挂号费返回 409。已付款挂号不自动作废。
-- `GET /scheduling/alerts` 仅患者本人，返回含 `eventKey` 和 `message` 的提醒列表。覆盖接诊、检查叫号、当日报告、复诊和取药。页面每 10 秒和切回前台时刷新，确认后当前页面会话不再重复提示。
+- `GET /scheduling/alerts` 仅患者本人，返回含 `eventKey` 和 `message` 的提醒列表。覆盖接诊、检查叫号、未到场、当日报告、复诊和取药。页面每 10 秒和切回前台时刷新，确认后当前页面会话不再重复提示。再次叫号会生成新的提醒标识。
 
 | 接口 | 角色 | 行为 |
 |---|---|---|
