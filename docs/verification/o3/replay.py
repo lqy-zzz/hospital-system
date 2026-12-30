@@ -1,4 +1,4 @@
-"""五角色验收。仅限全新本机 H2 实训库，会创建模拟挂号、缴费、处方和发药记录。"""
+"""六角色验收。仅限全新本机 H2 实训库，会创建模拟挂号、缴费、处方和发药记录。"""
 from playwright.sync_api import sync_playwright
 import sys, pathlib
 out = pathlib.Path('.tools.local/o3-replay')
@@ -52,6 +52,14 @@ with sync_playwright() as w:
         p.get_by_text(s, exact=False).first.wait_for()
 
     def setup():
+        import secrets
+        for dept in (3, 4, 5, 6):
+            phone = f'1390000086{dept}'
+            secret = secrets.token_hex(12)
+            staff = api('/auth/signup', {'phone':phone,'password':secret,'role':'TECH','realName':'实训医技'}, 'admin')
+            api(f"/admin/users/{staff['id']}/review", {'approve':True,'deptId':dept}, 'admin')
+            tokens[phone] = p.request.post(host + '/api/v1/auth/login', data={'username':phone,'password':secret}).json()['data']['token']
+            api('/scheduling/tech/duty', {'onDuty':True}, phone)
         assert api('/analytics/overview', account='admin')['registrations'] == 0
         assert not api('/doctor/queue', account='dr_zhang') and (not api('/doctor/current-consultation', account='dr_zhang'))
         for i in range(4):

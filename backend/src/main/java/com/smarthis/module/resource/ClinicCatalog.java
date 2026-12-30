@@ -66,6 +66,7 @@ and exists(select 1 from department where code='RADIOLOGY' and dept_type='EXAM')
         add("ENDOSCOPY", "内镜中心", "EXAM", 3, 6, 20);
         add("SPECIAL_TEST", "专科检查室", "EXAM", 4, 6, 10);
         com.smarthis.module.scheduling.ExamCatalog.install(db);
+        com.smarthis.module.pharmacy.HerbCatalog.install(db);
         roster.fill();
     }
 

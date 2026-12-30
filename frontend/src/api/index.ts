@@ -13,7 +13,15 @@ export type User = {
   patientId: number | null
 }
 export type Session = { token: string; user: User; patientId: number | null }
-export type Patient = { canDetail?: boolean; phone?: string | null; activeSlotsToday?: string[]; id: number; name: string; patientNo: string; allergyTags: string | null }
+export type Patient = {
+  canDetail?: boolean
+  phone?: string | null
+  activeSlotsToday?: string[]
+  id: number
+  name: string
+  patientNo: string
+  allergyTags: string | null
+}
 export type PatientUpdate = {
   name: string
   gender: 'MALE' | 'FEMALE' | 'OTHER'
@@ -59,15 +67,19 @@ export function getCurrentConsultation() {
 }
 export type Overview = {
   demoData?: boolean
+  deptId?: number | null
+  waiting?: number
+  inConsult?: number
+  completed?: number
   registrations: number
-  revenue: number
+  revenue: number | null
   blocked: number
   // 兼容未发布扩展统计的服务器。缺失时显示暂无数据，不能当作零。
   warned?: number
   totalSavedMinutes?: number
   generatedAt?: string
   averageSavedMinutes: number
-  lowStock: number
+  lowStock: number | null
 }
 export type Congestion = {
   deptId: number

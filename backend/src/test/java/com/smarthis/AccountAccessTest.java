@@ -37,6 +37,10 @@ class AccountAccessTest extends IntegrationTest {
     }
 
     private JsonNode request(String token, String path, String body, int code) throws Exception {
+        // 回滚事务里各次请求必须重新读取前一步写入的账单。
+        if (org.springframework.transaction.support.TransactionSynchronizationManager
+                .isActualTransactionActive())
+            context.getBean(org.mybatis.spring.SqlSessionTemplate.class).clearCache();
         var url = "/api/v1" + path;
         var builder =
                 body == null ? get(url) : post(url).contentType("application/json").content(body);
@@ -68,6 +72,151 @@ class AccountAccessTest extends IntegrationTest {
 
     private String login(String name) throws Exception {
         return loginSession(name).path("token").asString();
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void departmentScopeRejectsUnauthorizedAndInvalidRequests() throws Exception {
+        var doctor = login("dr_zhang");
+        var admin = login("admin");
+        var patient = login("patient1");
+        var desk = login("cashier1");
+        var overview = "/analytics/overview";
+        var queues = "/analytics/dept-congestion";
+        var trend = "/analytics/daily-revenue";
+        var own = request(doctor, overview, null, 200);
+        assertThat(own.path("deptId").asLong()).isEqualTo(1);
+        assertThat(own.get("revenue") == null || own.get("revenue").isNull()).isTrue();
+        assertThat(own.get("lowStock") == null || own.get("lowStock").isNull()).isTrue();
+        for (var room : request(doctor, queues, null, 200)) {
+            if (!"EXAM".equals(room.path("deptType").asString()))
+                assertThat(room.path("deptId").asInt()).isEqualTo(1);
+        }
+        assertThat(request(doctor, queues + "?deptId=1", null, 200).size()).isEqualTo(1);
+        for (String endpoint : java.util.List.of(overview, queues)) {
+            request(doctor, endpoint + "?deptId=1", null, 200);
+            request(doctor, endpoint + "?deptId=2", null, 403);
+        }
+        request(doctor, trend + "?deptId=1", null, 403);
+        request(desk, overview + "?deptId=1", null, 403);
+        request(desk, trend + "?deptId=1", null, 403);
+        request(patient, queues + "?deptId=1", null, 403);
+        request(patient, "/billing/pending?deptId=1", null, 403);
+        request(doctor, "/billing/records?deptId=1", null, 403);
+        request(login("pharm1"), queues + "?deptId=1", null, 403);
+        db.sql("update department set enabled=0 where id=2").update();
+        for (String endpoint :
+                java.util.List.of(
+                        overview, queues, trend, "/billing/pending", "/billing/records")) {
+            for (long id : new long[] {0, -1, 2, 5, 9999999})
+                request(admin, endpoint + "?deptId=" + id, null, 400);
+        }
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void registrationDepartmentDeterminesEveryBillAndDashboardMetric() throws Exception {
+        var admin = login("admin");
+        var desk = login("cashier1");
+        String overview = "/analytics/overview?deptId=";
+        String history = "/billing/records?deptId=";
+        String pending = "/billing/pending?deptId=";
+        String trend = "/analytics/daily-revenue?deptId=";
+        for (int dept = 1; dept <= 2; dept++) {
+            db.sql(
+                            """
+insert into registration(reg_no,patient_id,schedule_id,dept_id,doctor_id,queue_number,reg_fee,status)
+values(?,1,?,?,?,1,10,'WAITING')
+""")
+                    .params("scope-" + dept, dept == 1 ? 1 : 3, dept, dept + 1)
+                    .update();
+            long id =
+                    db.sql("select id from registration where reg_no=?")
+                            .param("scope-" + dept)
+                            .query(Long.class)
+                            .single();
+            db.sql(
+                            """
+insert into billing_record(bill_no,reg_id,patient_id,biz_type,biz_id,amount,status,paid_at)
+values(?,?,1,'REG',?,?,'PAID',current_timestamp),
+(?,?,1,'EXAM',?,?,'PAID',current_timestamp),
+(?,?,1,'RX',?,?,'UNPAID',null),
+(?,?,1,'RX',?,99,'REFUNDED',current_timestamp)
+""")
+                    .params(
+                            "reg-" + dept,
+                            id,
+                            id,
+                            10 * dept,
+                            "exam-" + dept,
+                            id,
+                            id,
+                            20 * dept,
+                            "rx-" + dept,
+                            id,
+                            id,
+                            dept,
+                            "refund-" + dept,
+                            id,
+                            id + 20)
+                    .update();
+            db.sql(
+                            "insert into"
+                                + " prescription(rx_no,reg_id,patient_id,doctor_id,audit_status)"
+                                + " values(?,?,1,?,?)")
+                    .params("scope-" + dept, id, dept + 1, dept == 1 ? "WARN" : "BLOCK")
+                    .update();
+            db.sql(
+                            "insert into"
+                                + " exam_order(order_no,reg_id,patient_id,doctor_id,saved_minutes)"
+                                + " values(?,?,1,?,?)")
+                    .params("exam-" + dept, id, dept + 1, 7 * dept)
+                    .update();
+        }
+        for (int dept = 1; dept <= 2; dept++) {
+            var kpi = request(admin, overview + dept, null, 200);
+            assertThat(kpi.path("registrations").asInt()).isEqualTo(1);
+            assertThat(kpi.path("waiting").asInt()).isEqualTo(1);
+            assertThat(kpi.path("revenue").decimalValue())
+                    .isEqualByComparingTo(String.valueOf(30 * dept));
+            assertThat(kpi.path("warned").asInt()).isEqualTo(dept == 1 ? 1 : 0);
+            assertThat(kpi.path("blocked").asInt()).isEqualTo(dept == 1 ? 0 : 1);
+            assertThat(kpi.path("totalSavedMinutes").asInt()).isEqualTo(7 * dept);
+            var rows = request(admin, trend + dept, null, 200);
+            assertThat(rows.size()).isEqualTo(2);
+            assertThat(
+                            rows.get(0)
+                                    .path("amount")
+                                    .decimalValue()
+                                    .add(rows.get(1).path("amount").decimalValue()))
+                    .isEqualByComparingTo(kpi.path("revenue").decimalValue());
+            var rooms = request(admin, "/analytics/dept-congestion?deptId=" + dept, null, 200);
+            assertThat(rooms.size()).isEqualTo(1);
+            assertThat(rooms.get(0).path("deptId").asInt()).isEqualTo(dept);
+            for (String token : java.util.List.of(desk, admin)) {
+                var bills = request(token, history + dept, null, 200);
+                assertThat(bills.path("records").size()).isEqualTo(3);
+                for (var row : bills.path("records"))
+                    assertThat(row.path("billNo").asString()).endsWith("-" + dept);
+                assertThat(bills.path("todayTotal").decimalValue())
+                        .isEqualByComparingTo(kpi.path("revenue").decimalValue());
+                var due = request(token, pending + dept, null, 200);
+                assertThat(due.size()).isEqualTo(1);
+                assertThat(due.get(0).path("billNo").asString()).isEqualTo("rx-" + dept);
+                assertThat(request(token, pending + dept + "&patientId=2", null, 200).size())
+                        .isZero();
+            }
+        }
+        assertThat(request(desk, "/billing/records", null, 200).path("todayTotal").decimalValue())
+                .isEqualByComparingTo("90");
+        db.sql("update registration set status='IN_CONSULT' where reg_no='scope-1'").update();
+        db.sql(
+                        "update registration set status='COMPLETED',consult_end=current_timestamp"
+                                + " where reg_no='scope-2'")
+                .update();
+        assertThat(request(admin, overview + 1, null, 200).path("inConsult").asInt()).isEqualTo(1);
+        assertThat(request(admin, overview + 1, null, 200).path("completed").asInt()).isZero();
+        assertThat(request(admin, overview + 2, null, 200).path("completed").asInt()).isEqualTo(1);
     }
 
     private String signup(String phone, String role) {
@@ -276,6 +425,14 @@ class AccountAccessTest extends IntegrationTest {
         String booking = "{\"patientId\":" + profile + ",\"scheduleId\":1}";
         long reg = request(token, "/registrations", booking, 200).path("id").asLong();
         request(admin, path + "/delete", confirm, 409);
+        assertThat(
+                        db.sql(
+                                        "select count(*) from billing_record where patient_id=? and"
+                                                + " status='UNPAID'")
+                                .param(profile)
+                                .query(Integer.class)
+                                .single())
+                .isOne();
         request(admin, "/admin/users/2/delete", "{\"username\":\"dr_zhang\"}", 409);
         assertThat(
                         db.sql("select status from doctor_schedule where id=1")
@@ -299,12 +456,195 @@ class AccountAccessTest extends IntegrationTest {
                                 .params(reg, profile)
                                 .query(Long.class)
                                 .single())
-                .isEqualTo(1);
+                .isZero();
+        assertThat(
+                        db.sql("select count(*) from registration where id=? and patient_id=?")
+                                .params(reg, profile)
+                                .query(Long.class)
+                                .single())
+                .isOne();
         long newId = request(null, "/auth/signup", verifiedSignup(phone), 200).path("id").asLong();
         assertThat(newId).isNotEqualTo(id);
         request(null, SMS + "/reset", smsReset(phone, sms), 400);
         assertThat(request(null, "/auth/login", body, 200).path("patientId").asLong())
                 .isNotEqualTo(profile);
+    }
+
+    @Test
+    void dashboardDropsDeletedPatientsWithoutErasingCompletedVisitsOrReleasingConsumedQuota()
+            throws Exception {
+        var manager =
+                context.getBean(org.springframework.transaction.PlatformTransactionManager.class);
+        var tx =
+                manager.getTransaction(
+                        new org.springframework.transaction.support.DefaultTransactionDefinition());
+        try {
+            var admin = login("admin");
+            String path = "/analytics/overview";
+            String phone = "13800000783";
+            var uid = request(null, "/auth/signup", verifiedSignup(phone), 200).path("id").asLong();
+            var patient =
+                    db.sql("select id from patient_profile where user_id=?")
+                            .param(uid)
+                            .query(Long.class)
+                            .single();
+            var before = request(admin, path, null, 200);
+            long start = before.path("registrations").asLong();
+            String reg =
+                    """
+insert into registration(reg_no,patient_id,schedule_id,dept_id,doctor_id,queue_number,reg_fee,status)
+values(?,?,1,1,2,50,15,?)
+""";
+            db.sql(
+                            "insert into patient_profile(patient_no,name,gender)"
+                                    + " values('KPI-WALK','窗口挂号','OTHER')")
+                    .update();
+            var walk =
+                    db.sql("select id from patient_profile where patient_no='KPI-WALK'")
+                            .query(Long.class)
+                            .single();
+            db.sql(reg).params("keep-walk", walk, "WAITING").update();
+            db.sql(reg).params("skip-cancel", walk, "CANCELLED").update();
+            db.sql(reg).params("keep-complete", patient, "COMPLETED").update();
+            var visit =
+                    db.sql("select id from registration where reg_no='keep-complete'")
+                            .query(Long.class)
+                            .single();
+            db.sql(
+                            "insert into"
+                                + " prescription(rx_no,patient_id,reg_id,doctor_id,audit_status,status)"
+                                + " values('KPI-RX',?,?,2,'BLOCK','AUDIT_BLOCKED')")
+                    .params(patient, visit)
+                    .update();
+            db.sql(
+                            "insert into"
+                                + " exam_order(order_no,patient_id,reg_id,doctor_id,saved_minutes,status)"
+                                + " values('KPI-EXAM',?,?,2,13,'DONE')")
+                    .params(patient, visit)
+                    .update();
+            db.sql("update sys_user set enabled=0 where id=?").param(uid).update();
+            var withVisits = request(admin, path, null, 200);
+            assertThat(withVisits.path("registrations").asLong()).isEqualTo(start + 2);
+            assertThat(withVisits.path("totalSavedMinutes").asLong())
+                    .isEqualTo(before.path("totalSavedMinutes").asLong() + 13);
+            assertThat(withVisits.path("blocked").asLong())
+                    .isEqualTo(before.path("blocked").asLong() + 1);
+            db.sql("update sys_user set enabled=1 where id=?").param(uid).update();
+            request(
+                    admin,
+                    "/admin/users/" + uid + "/delete",
+                    "{\"username\":\"" + phone + "\"}",
+                    200);
+            var after = request(admin, path, null, 200);
+            assertThat(after.path("registrations").asLong()).isEqualTo(start + 1);
+            for (String field :
+                    java.util.List.of(
+                            "blocked", "warned", "totalSavedMinutes", "averageSavedMinutes"))
+                assertThat(after.path(field)).isEqualTo(before.path(field));
+            var remaining = "select remain_quota from doctor_schedule where id=1";
+            var original = db.sql(remaining).query(Integer.class).single();
+            db.sql(reg).params("legacy-call", patient, "IN_CONSULT").update();
+            db.sql(reg).params("legacy-exam", patient, "WAIT_EXAM").update();
+            assertThat(request(admin, path, null, 200).path("registrations").asLong())
+                    .isEqualTo(start + 1);
+            var cleanup = new com.smarthis.module.patient.DeletedPatientCleanup(db);
+            cleanup.reconcile();
+            cleanup.reconcile();
+            assertThat(
+                            db.sql("select status from registration where patient_id=?")
+                                    .param(patient)
+                                    .query(String.class)
+                                    .list())
+                    .containsExactlyInAnyOrder("CANCELLED", "CANCELLED", "COMPLETED");
+            assertThat(db.sql(remaining).query(Integer.class).single()).isEqualTo(original);
+            assertThat(request(admin, path, null, 200).path("registrations").asLong())
+                    .isEqualTo(start + 1);
+        } finally {
+            manager.rollback(tx);
+        }
+    }
+
+    @Test
+    void patientRemovalClearsOnlyOwnBillsAndReconcilesOldDeletions() throws Exception {
+        var manager =
+                context.getBean(org.springframework.transaction.PlatformTransactionManager.class);
+        var tx =
+                manager.getTransaction(
+                        new org.springframework.transaction.support.DefaultTransactionDefinition());
+        try {
+            String admin = login("admin");
+            String phone = "13800000782";
+            var user =
+                    request(null, "/auth/signup", verifiedSignup(phone), 200).path("id").asLong();
+            long profile =
+                    db.sql("select id from patient_profile where user_id=?")
+                            .param(user)
+                            .query(Long.class)
+                            .single();
+            String insert =
+                    """
+insert into billing_record(bill_no,reg_id,patient_id,biz_type,biz_id,amount,status,paid_at)
+values(?,10001,?,?,10001,?, ?,current_timestamp)
+""";
+            db.sql(insert).params("stay-active", 1, "REG", 7, "PAID").update();
+            db.sql(
+                            "insert into patient_profile(patient_no,name,gender)"
+                                    + " values('WALK-IN','窗口档案','OTHER')")
+                    .update();
+            var walkIn =
+                    db.sql("select id from patient_profile where patient_no='WALK-IN'")
+                            .query(Long.class)
+                            .single();
+            db.sql(insert).params("stay-walkin", walkIn, "REG", 3, "PAID").update();
+            var baseline = request(admin, "/billing/records", null, 200);
+            var overview = request(admin, "/analytics/overview", null, 200).path("revenue");
+            var daily = request(admin, "/analytics/daily-revenue", null, 200);
+            db.sql(insert).params("remove-reg", profile, "REG", 15, "PAID").update();
+            db.sql(insert).params("remove-exam", profile, "EXAM", 83, "PAID").update();
+            db.sql(insert).params("remove-rx", profile, "RX", 5, "REFUNDED").update();
+            db.sql(
+                            "insert into"
+                                + " billing_record(bill_no,reg_id,patient_id,biz_type,biz_id,amount)"
+                                + " values('remove-unpaid',10001,?,'RX',10002,2)")
+                    .param(profile)
+                    .update();
+            var old = new com.smarthis.module.patient.DeletedPatientCleanup(db);
+            db.sql("update sys_user set enabled=0 where id=?").param(user).update();
+            old.reconcile();
+            assertThat(
+                            request(admin, "/billing/records", null, 200)
+                                    .path("todayTotal")
+                                    .decimalValue())
+                    .isEqualByComparingTo(
+                            baseline.path("todayTotal")
+                                    .decimalValue()
+                                    .add(new java.math.BigDecimal("98")));
+            db.sql("update sys_user set enabled=1 where id=?").param(user).update();
+            request(
+                    admin,
+                    "/admin/users/" + user + "/delete",
+                    "{\"username\":\"" + phone + "\"}",
+                    200);
+            assertThat(
+                            db.sql("select count(*) from billing_record where patient_id=?")
+                                    .param(profile)
+                                    .query(Integer.class)
+                                    .single())
+                    .isZero();
+            assertThat(request(admin, "/billing/records", null, 200).path("todayTotal"))
+                    .isEqualTo(baseline.path("todayTotal"));
+            assertThat(request(admin, "/analytics/overview", null, 200).path("revenue"))
+                    .isEqualTo(overview);
+            assertThat(request(admin, "/analytics/daily-revenue", null, 200)).isEqualTo(daily);
+            db.sql(insert).params("legacy", profile, "RX", 9, "PAID").update();
+            old.reconcile();
+            old.reconcile();
+            assertThat(request(admin, "/billing/records", null, 200).toString())
+                    .contains("stay-active", "stay-walkin")
+                    .doesNotContain("legacy", "remove-");
+        } finally {
+            manager.rollback(tx);
+        }
     }
 
     @Test

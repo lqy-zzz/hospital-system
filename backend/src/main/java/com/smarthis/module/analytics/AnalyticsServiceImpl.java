@@ -1,8 +1,11 @@
 package com.smarthis.module.analytics;
 
 import static com.smarthis.common.BusinessException.*;
+import static com.smarthis.module.patient.DeletedPatientCleanup.REMOVED_PROFILE_IDS;
 
+import com.smarthis.common.Actor;
 import com.smarthis.module.pharmacy.DrugMapper;
+import com.smarthis.module.resource.ClinicScope;
 import com.smarthis.module.resource.Department;
 import com.smarthis.module.resource.DepartmentMapper;
 import com.smarthis.module.resource.DoctorScheduleMapper;
@@ -19,6 +22,13 @@ import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class AnalyticsServiceImpl implements AnalyticsService {
+    private static final String TODAY_FOR_RETAINED_PATIENTS =
+            " where created_at>=current_date and created_at<? and patient_id not in ("
+                    + REMOVED_PROFILE_IDS
+                    + ")";
+
+    private static final String FOR_CLINIC =
+            " and (? is null or reg_id in (select id from registration where dept_id=?))";
     private static final Map<String, Integer> RUSH_HOUR_QUEUES =
             Map.of(
                     "INTERNAL", 8,
@@ -58,70 +68,113 @@ public class AnalyticsServiceImpl implements AnalyticsService {
         this.drugs = drugs;
     }
 
+    private record AuditCounts(long blocked, long warned) {}
+
+    private record Savings(long total, BigDecimal average) {}
+
     @Override
-    public Overview overview() {
+    @Transactional(readOnly = true)
+    public Overview overview(Long requested) {
+        Long dept = ClinicScope.resolve(db, requested);
+        boolean hospital = dept == null;
+        record Visits(long waiting, long active, long completed) {}
+        var visits =
+                db.sql(
+                                """
+select count(distinct case when (r.status='RETURN_WAIT' or (r.status='WAITING' and s.work_date=current_date))
+ and exists(select 1 from billing_record b where b.biz_type='REG' and b.biz_id=r.id and b.status='PAID') then r.patient_id end),
+ count(case when r.status='IN_CONSULT' then 1 end),
+ count(case when r.status='COMPLETED' and r.consult_end>=current_date and r.consult_end<? then 1 end)
+from registration r join doctor_schedule s on s.id=r.schedule_id
+where (? is null or r.dept_id=?) and r.patient_id not in (
+"""
+                                        + REMOVED_PROFILE_IDS
+                                        + ")")
+                        .params(LocalDate.now().plusDays(1), dept, dept)
+                        .query((rs, i) -> new Visits(rs.getLong(1), rs.getLong(2), rs.getLong(3)))
+                        .single();
+        var tomorrow = LocalDate.now().plusDays(1);
         long registrations =
                 db.sql(
-                                "select count(*) from registration where created_at>=CURRENT_DATE"
-                                        + " and status <> 'CANCELLED'")
+                                "select count(*) from registration"
+                                        + TODAY_FOR_RETAINED_PATIENTS
+                                        + " and status <> 'CANCELLED' and (? is null or dept_id=?)")
+                        .params(tomorrow, dept, dept)
                         .query(Long.class)
                         .single();
         BigDecimal revenue =
+                !Actor.is("ADMIN")
+                        ? null
+                        : db.sql(
+                                        "select coalesce(sum(amount),0) from billing_record where"
+                                                + " paid_at>=CURRENT_DATE and paid_at<? and"
+                                                + " status='PAID'"
+                                                + FOR_CLINIC)
+                                .params(tomorrow, dept, dept)
+                                .query(BigDecimal.class)
+                                .single();
+        var audits =
                 db.sql(
-                                "select coalesce(sum(amount),0) from billing_record where"
-                                        + " paid_at>=CURRENT_DATE and paid_at<? and status='PAID'")
-                        .param(LocalDate.now().plusDays(1))
-                        .query(BigDecimal.class)
+                                "select count(case when audit_status='BLOCK' then 1 end),count(case"
+                                        + " when audit_status='WARN' then 1 end) from prescription"
+                                        + TODAY_FOR_RETAINED_PATIENTS
+                                        + FOR_CLINIC)
+                        .params(tomorrow, dept, dept)
+                        .query((rs, i) -> new AuditCounts(rs.getLong(1), rs.getLong(2)))
                         .single();
-        long blocked =
+        var savings =
                 db.sql(
-                                "select count(*) from prescription where created_at>=CURRENT_DATE"
-                                        + " and audit_status='BLOCK'")
-                        .query(Long.class)
+                                "select"
+                                    + " coalesce(sum(saved_minutes),0),coalesce(avg(saved_minutes),0)"
+                                    + " from exam_order"
+                                        + TODAY_FOR_RETAINED_PATIENTS
+                                        + FOR_CLINIC)
+                        .params(tomorrow, dept, dept)
+                        .query((rs, i) -> new Savings(rs.getLong(1), rs.getBigDecimal(2)))
                         .single();
-        long warned =
-                db.sql(
-                                "select count(*) from prescription where created_at>=CURRENT_DATE"
-                                        + " and audit_status='WARN'")
-                        .query(Long.class)
-                        .single();
-        long totalSavedMinutes =
-                db.sql(
-                                "select coalesce(sum(saved_minutes),0) from exam_order where"
-                                        + " created_at>=CURRENT_DATE")
-                        .query(Long.class)
-                        .single();
-        BigDecimal averageSavedMinutes =
-                decimal(
-                                db.sql(
-                                                "select coalesce(avg(saved_minutes),0) from"
-                                                    + " exam_order where created_at>=CURRENT_DATE")
-                                        .query(BigDecimal.class)
-                                        .single())
-                        .setScale(1, RoundingMode.HALF_UP);
-        long lowStock =
-                db.sql(
-                                "select count(*) from drug where stock_qty <= safety_stock and"
-                                        + " enabled=1")
-                        .query(Long.class)
-                        .single();
+        Long lowStock =
+                !hospital
+                        ? null
+                        : db.sql(
+                                        "select count(*) from drug d where stock_qty - (select"
+                                            + " coalesce(sum(remaining),0) from drug_batch b where"
+                                            + " b.drug_id=d.id and b.expires_on<current_date) <="
+                                            + " safety_stock and enabled=1")
+                                .query(Long.class)
+                                .single();
         return new Overview(
+                dept,
+                visits.waiting(),
+                visits.active(),
+                visits.completed(),
                 registrations,
-                decimal(revenue).setScale(2, RoundingMode.HALF_UP),
-                blocked,
-                warned,
-                totalSavedMinutes,
-                averageSavedMinutes,
+                revenue == null ? null : decimal(revenue).setScale(2, RoundingMode.HALF_UP),
+                audits.blocked(),
+                audits.warned(),
+                savings.total(),
+                savings.average().setScale(1, RoundingMode.HALF_UP),
                 lowStock,
                 demoData,
                 LocalDateTime.now());
     }
 
     @Override
-    public List<Congestion> congestion() {
+    public List<Congestion> congestion(Long requested) {
+        Long dept = ClinicScope.resolve(db, requested);
         Instant sampledAt = Instant.now();
-        return departments.selectList(null).stream()
+        var units = departments.selectList(null);
+        if (!demoData) {
+            com.smarthis.module.resource.ResourceServiceImpl.fillOutpatientCounts(db, units);
+            var queues = com.smarthis.module.scheduling.ExamQueues.counts(db, 0);
+            for (var d : units)
+                if ("EXAM".equals(d.deptType)) d.currentQueueCount = queues.getOrDefault(d.id, 0);
+        }
+        // 检查调度仍需要检查室的公开排队人数。医生看板显式传入所归属的门诊。
+        boolean includeExamRooms = requested == null && Actor.is("DOCTOR");
+        return units.stream()
                 .filter(d -> Boolean.TRUE.equals(d.enabled))
+                .filter(d -> dept == null || dept.equals(d.id)
+                        || (includeExamRooms && "EXAM".equals(d.deptType)))
                 .map(d -> buildCongestion(d, sampledAt))
                 .toList();
     }
@@ -266,9 +319,10 @@ public class AnalyticsServiceImpl implements AnalyticsService {
     }
 
     @Override
-    public List<DailyRevenue> revenue() {
+    public List<DailyRevenue> revenue(Long deptId) {
         LocalDate today = LocalDate.now();
-        return revenueStats.revenue(today.minusDays(6), today.plusDays(1));
+        return revenueStats.revenue(
+                today.minusDays(6), today.plusDays(1), ClinicScope.resolve(db, deptId));
     }
 
     @Override

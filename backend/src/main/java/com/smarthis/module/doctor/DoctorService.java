@@ -26,9 +26,14 @@ public interface DoctorService {
     record Rx(
             @Positive long regId,
             @Positive Long replacesId,
+            @Min(1) @Max(99) Integer doseCount,
+            @Size(max = 200) String preparation,
             @NotEmpty List<@Valid @NotNull Line> items) {}
 
-    record Issued(Prescription prescription, AuditService.Report audit, List<Prescription> prescriptions) {}
+    record Issued(
+            Prescription prescription,
+            AuditService.Report audit,
+            List<Prescription> prescriptions) {}
 
     record Exam(@Positive long regId, @NotEmpty List<@NotBlank String> examCodes) {}
 

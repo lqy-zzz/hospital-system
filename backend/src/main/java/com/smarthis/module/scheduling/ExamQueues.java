@@ -10,11 +10,11 @@ public final class ExamQueues {
     // 平台缴费即入队。同秒缴费以账单编号稳定排序，不读取模拟排队字段。
     static final String PAID =
             """
-            from exam_order o join billing_record b on b.biz_type='EXAM' and b.biz_id=o.id
-            and b.patient_id=o.patient_id and b.status='PAID'
-            join exam_schedule_plan s on s.exam_order_id=o.id
-            where o.status='SCHEDULED' and s.status in ('PENDING','CALLED')
-            """;
+from exam_order o join billing_record b on b.biz_type='EXAM' and b.biz_id=o.id
+and b.patient_id=o.patient_id and b.status='PAID'
+join exam_schedule_plan s on s.exam_order_id=o.id
+where o.status='SCHEDULED' and (o.appointment_date is null or o.appointment_date<=current_date) and s.status in ('PENDING','CALLED')
+""";
 
     public static Map<Long, Integer> counts(JdbcClient db, long excludePatient) {
         var result = new HashMap<Long, Integer>();

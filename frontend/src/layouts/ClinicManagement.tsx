@@ -11,9 +11,13 @@ export type Unit = {
   floorNo: number
   zoneIndex: number
   avgServiceMinutes: number
+  amMinutes: number
+  pmMinutes: number
+  returnPercent: number
 }
 
 type Shift = {
+  expired: boolean
   doctorName: string
   deptId: number
   timeSlot: 'AM' | 'PM' | 'NIGHT'
@@ -117,8 +121,8 @@ export default function ClinicManagement({
         天，每天一个半天，同科轮换上下午。
       </p>
       <p className="hint">
-        每班按 180 分钟和平均接诊时长计算号源，挂号费 15
-        元。已有班次保持不变，需要加班时可到「挂号与排班」手动补充。
+        上午 8 点、下午 14 点开诊，按各班时长、复诊预留和近 28 天接诊均值计算号源。有效记录不足 3
+        次时采用科室均值。挂号费 15 元。已有班次保持不变，需要加班时可到「挂号与排班」手动补充。
       </p>
       <div className="actions my-4">
         <label>
@@ -161,13 +165,15 @@ export default function ClinicManagement({
             <tbody>
               {clinics.map((u) => {
                 const slots = shifts.filter((s) => s.deptId === u.id)
-                const remain = slots.reduce((n, s) => n + s.remainQuota, 0)
+                const remain = slots.reduce((n, s) => n + (s.expired ? 0 : s.remainQuota), 0)
                 return (
                   <tr key={u.id}>
                     <td>
                       <strong>{u.name}</strong>
                       <div className="hint">
                         {u.building} {u.floorNo}F · {u.zoneIndex}区 · {u.avgServiceMinutes} 分钟
+                        <br />
+                        上下午 {u.amMinutes} / {u.pmMinutes} 分钟 · 复诊预留 {u.returnPercent}%
                       </div>
                     </td>
                     <td>{counts.get(u.id) ?? 0}</td>
@@ -175,7 +181,8 @@ export default function ClinicManagement({
                       {slots.length
                         ? slots.map((s, i) => (
                             <div key={i}>
-                              {periods[s.timeSlot]} · {s.doctorName}（余 {s.remainQuota}）
+                              {periods[s.timeSlot]} · {s.doctorName}
+                              {s.expired ? '（已结束）' : '（余 ' + s.remainQuota + '）'}
                             </div>
                           ))
                         : u.enabled

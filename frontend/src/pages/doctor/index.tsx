@@ -30,6 +30,7 @@ export function Risk({ tags }: { tags?: string | null }) {
   )
 }
 type Duty = {
+  expired: boolean
   date: string
   shift: 'AM' | 'PM' | 'NIGHT'
   clinic: string
@@ -84,9 +85,7 @@ function MyRoster() {
                   <td>{r.date}</td>
                   <td>{{ AM: '上午', PM: '下午', NIGHT: '夜诊' }[r.shift]}</td>
                   <td>{r.clinic}</td>
-                  <td>
-                    {r.remaining} / {r.total}
-                  </td>
+                  <td>{r.expired ? '已结束' : r.remaining + ' / ' + r.total}</td>
                 </tr>
               ))}
             </tbody>

@@ -12,6 +12,8 @@ public class ExamOrder {
     @TableId(type = IdType.AUTO)
     public Long id;
 
+    public java.time.LocalDate appointmentDate;
+    public BigDecimal refundAmount;
     public String orderNo;
     public Long regId;
     public Long patientId;

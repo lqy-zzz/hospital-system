@@ -38,6 +38,9 @@ public class DoctorServiceImpl implements DoctorService {
     private final BillingRecordMapper bills;
     private final JdbcClient db;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.smarthis.module.resource.ClinicHours hours;
+
     public DoctorServiceImpl(
             RegistrationMapper regs,
             MedicalRecordMapper notes,
@@ -69,7 +72,9 @@ public class DoctorServiceImpl implements DoctorService {
     @Transactional(rollbackFor = Exception.class)
     public Duty duty(Duty input) {
         changed(
-                db.sql("update sys_user set on_duty_status=? where id=?")
+                db.sql(
+                                "update sys_user set on_duty_status=?,duty_date=current_date where"
+                                        + " id=? and role='DOCTOR' and enabled=1")
                         .params(input.onDutyStatus(), Actor.id())
                         .update());
         return input;
@@ -80,16 +85,31 @@ public class DoctorServiceImpl implements DoctorService {
         return new Summary(
                 regs.selectCount(today().eq("status", "COMPLETED")),
                 regs.selectCount(waiting()),
-                db.sql(
+                db
+                        .sql(
                                 """
-                                select coalesce(sum(s.remain_quota),0) from doctor_schedule s
-                                join department d on d.id=s.dept_id and d.enabled=1
-                                join sys_user u on u.id=s.doctor_id and u.dept_id=d.id
-                                where s.doctor_id=? and s.work_date=CURRENT_DATE and s.status='OPEN'
-                                """)
+select s.remain_quota,s.time_slot,d.am_minutes,d.pm_minutes from doctor_schedule s
+join department d on d.id=s.dept_id and d.enabled=1
+join sys_user u on u.id=s.doctor_id and u.dept_id=d.id
+where s.doctor_id=? and s.work_date=CURRENT_DATE and s.status='OPEN'
+""")
                         .param(Actor.id())
-                        .query(Integer.class)
-                        .single());
+                        .query(
+                                (r, i) ->
+                                        hours.now()
+                                                        .toLocalTime()
+                                                        .isBefore(
+                                                                com.smarthis.module.resource
+                                                                        .ClinicHours.end(
+                                                                        r.getString(2),
+                                                                        r.getInt(3),
+                                                                        r.getInt(4)))
+                                                ? r.getInt(1)
+                                                : 0)
+                        .list()
+                        .stream()
+                        .mapToInt(Integer::intValue)
+                        .sum());
     }
 
     @Override
@@ -136,7 +156,7 @@ where r.id=? and r.doctor_id=? and r.status in ('WAITING','RETURN_WAIT')
 update registration set status='IN_CONSULT', consult_start=CURRENT_TIMESTAMP,consult_end=null
 where id=? and doctor_id=? and status in ('WAITING','RETURN_WAIT')
 and exists(select 1 from billing_record where biz_id=? and biz_type='REG' and status='PAID')
-and exists(select 1 from sys_user where id=? and dept_id=registration.dept_id and on_duty_status='ON_DUTY')
+and exists(select 1 from sys_user where id=? and dept_id=registration.dept_id and on_duty_status='ON_DUTY' and duty_date=current_date)
 and (status='RETURN_WAIT' or schedule_id in (select id from doctor_schedule where work_date=CURRENT_DATE))
 """)
                         .params(regId, Actor.id(), regId, Actor.id())
@@ -175,9 +195,17 @@ and (status='RETURN_WAIT' or schedule_id in (select id from doctor_schedule wher
                                 .toList());
         var selected = new HashMap<Long, com.smarthis.module.pharmacy.Drug>();
         // 与药品归属调整共用药品行锁，避免开单读到变更前的药房。
-        drugs.selectList(new QueryWrapper<com.smarthis.module.pharmacy.Drug>()
-                .in("id", input.items().stream().map(Line::drugId).distinct().toList())
-                .eq("enabled", 1).orderByAsc("id").last("for update"))
+        drugs.selectList(
+                        new QueryWrapper<com.smarthis.module.pharmacy.Drug>()
+                                .in(
+                                        "id",
+                                        input.items().stream()
+                                                .map(Line::drugId)
+                                                .distinct()
+                                                .toList())
+                                .eq("enabled", 1)
+                                .orderByAsc("id")
+                                .last("for update"))
                 .forEach(drug -> selected.put(drug.id, drug));
         Map<String, List<PrescriptionItem>> routed = new LinkedHashMap<>();
         for (var item : input.items()) {
@@ -192,31 +220,60 @@ and (status='RETURN_WAIT' or schedule_id in (select id from doctor_schedule wher
             routed.computeIfAbsent(drug.pharmacyType, key -> new ArrayList<>()).add(line);
         }
         if (routed.containsKey("TCM")) {
-            require(com.smarthis.module.pharmacy.PharmacyScope.canPrescribeTcm(db),
-                    403, "中药须由中医科医生开具");
+            require(
+                    input.doseCount() != null
+                            && input.preparation() != null
+                            && !input.preparation().isBlank(),
+                    400,
+                    "中药处方请填写剂数和煎服方式");
+            require(
+                    com.smarthis.module.pharmacy.PharmacyScope.canPrescribeTcm(db),
+                    403,
+                    "中药须由中医科医生开具");
         }
         if (input.replacesId() != null) {
-            var previous = db.sql("""
-                    select pharmacy_type from prescription where reg_id=? and id=?
-                    and status='RETURNED' for update
-                    """).params(reg.id, input.replacesId()).query(String.class).optional();
+            var previous =
+                    db.sql(
+                                    """
+                                    select pharmacy_type from prescription where reg_id=? and id=?
+                                    and status='RETURNED' for update
+                                    """)
+                            .params(reg.id, input.replacesId())
+                            .query(String.class)
+                            .optional();
             require(previous.isPresent(), 409, "该退回处方已处理或不属于本次就诊");
-            require(routed.keySet().equals(Set.of(previous.orElseThrow())), 400,
+            require(
+                    routed.keySet().equals(Set.of(previous.orElseThrow())),
+                    400,
                     "退回重开时须保留原药房，其他药房请另开处方");
             if (!"BLOCK".equals(report.status())) {
-                changed(db.sql("update prescription set status='REPLACED' where id=? and status='RETURNED'")
-                        .param(input.replacesId()).update());
+                changed(
+                        db.sql(
+                                        "update prescription set status='REPLACED' where id=? and"
+                                                + " status='RETURNED'")
+                                .param(input.replacesId())
+                                .update());
             }
         }
-        var issued = routed.entrySet().stream()
-                .map(group -> issue(reg, input, report, group.getKey(), group.getValue())).toList();
+        var issued =
+                routed.entrySet().stream()
+                        .map(group -> issue(reg, input, report, group.getKey(), group.getValue()))
+                        .toList();
         return new Issued(issued.getFirst(), report, issued);
     }
 
-    private Prescription issue(Registration reg, Rx input, AuditService.Report report,
-            String pharmacyType, List<PrescriptionItem> details) {
+    private Prescription issue(
+            Registration reg,
+            Rx input,
+            AuditService.Report report,
+            String pharmacyType,
+            List<PrescriptionItem> details) {
         var rx = new Prescription();
         rx.pharmacyType = pharmacyType;
+        if ("TCM".equals(pharmacyType)) {
+            rx.doseCount = input.doseCount();
+            rx.preparation = input.preparation().strip();
+        }
         rx.regId = reg.id;
         rx.patientId = reg.patientId;
         rx.doctorId = reg.doctorId;
@@ -231,8 +288,10 @@ and (status='RETURN_WAIT' or schedule_id in (select id from doctor_schedule wher
         boolean block = "BLOCK".equals(report.status());
         rx.status = block ? "AUDIT_BLOCKED" : "PENDING_REVIEW";
         rx.replacesId = input.replacesId();
-        rx.totalAmount = details.stream().map(line -> line.subtotal)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        rx.totalAmount =
+                details.stream()
+                        .map(line -> line.subtotal)
+                        .reduce(BigDecimal.ZERO, BigDecimal::add);
         prescriptions.insert(rx);
         for (var line : details) {
             line.prescriptionId = rx.id;
@@ -245,20 +304,26 @@ and (status='RETURN_WAIT' or schedule_id in (select id from doctor_schedule wher
     @Transactional(rollbackFor = Exception.class)
     public ExamOrder order(Exam input) {
         var reg = current(input.regId());
-        var chosen = exams.selectList(
-                new QueryWrapper<ExamItem>()
-                        .in("exam_code", input.examCodes())
-                        .orderByAsc("id")
-                        .last("for update"));
+        var chosen =
+                exams.selectList(
+                        new QueryWrapper<ExamItem>()
+                                .in("exam_code", input.examCodes())
+                                .orderByAsc("id")
+                                .last("for update"));
         Map<Long, Integer> ahead = new java.util.HashMap<>();
         for (long room : chosen.stream().map(e -> e.deptId).distinct().sorted().toList()) {
-                var staff = db.sql("""
-                        select u.id from sys_user u join department d on d.id=u.dept_id
-                        where d.id=? and d.enabled=1 and u.role='TECH' and u.enabled=1
-                        and u.pending_review=0 and u.on_duty_status='ON_DUTY'
-                        order by u.id limit 1 for update
-                        """).param(room).query(Long.class).optional();
-                require(staff.isPresent(), 409, "检查室当前无在岗医技人员，请更换项目或稍后开单");
+            var staff =
+                    db.sql(
+                                    """
+select u.id from sys_user u join department d on d.id=u.dept_id
+where d.id=? and d.enabled=1 and u.role='TECH' and u.enabled=1
+and u.pending_review=0 and u.on_duty_status='ON_DUTY' and u.duty_date=current_date
+order by u.id limit 1 for update
+""")
+                            .param(room)
+                            .query(Long.class)
+                            .optional();
+            require(staff.isPresent(), 409, "检查室当前无在岗医技人员，请更换项目或稍后开单");
         }
         if (!demoData) {
             var counts = ExamQueues.counts(db, reg.patientId);

@@ -1026,3 +1026,40 @@ select.entry {
 .o3 .ana-department h3 {
   font-size: 15px;
 }
+
+.overlay.clinic {
+  width: min(590px, 94vw);
+}
+.overlay.clinic .dept-search {
+  width: 100%;
+  margin: 14px 0;
+}
+.overlay.clinic .dept-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr));
+  gap: 6px;
+}
+.overlay.clinic .dept-grid button:not(.dismiss) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border: 1px solid var(--line);
+  text-align: left;
+  min-height: 44px;
+}
+.overlay.clinic .dept-grid button[aria-pressed='true'] {
+  border-color: #0f62fe;
+  background: #edf5ff;
+  color: #0043ce;
+}
+@media (max-width: 910px) {
+  .topbar .clinic span {
+    display: block;
+    max-width: 26vw;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    overflow: hidden;
+    direction: rtl;
+    text-align: left;
+  }
+}

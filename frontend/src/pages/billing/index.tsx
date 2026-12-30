@@ -1,7 +1,13 @@
+import { ExamActions } from '../ExamActions'
 import { useRef, useEffect, useState } from 'react'
 import { get, post, type User } from '../../api'
 
 type Bill = {
+  bizId: number
+  orderStatus?: string
+  appointmentDate?: string
+  refundAmount?: number
+  refundable?: number | null
   id: number
   billNo: string
   regId: number
@@ -15,8 +21,17 @@ type Summary = { records: Bill[]; todayTotal: number }
 const labels = { REG: '挂号费', RX: '处方费', EXAM: '检查费' }
 const money = (amount: number) => '¥' + Number(amount).toFixed(2)
 
-export default function Billing({ user }: { user: User }) {
+export default function Billing({
+  user,
+  clinic = 0,
+  scopeName,
+}: {
+  user: User
+  clinic?: number
+  scopeName?: string
+}) {
   const staff = user.role === 'ADMIN' || user.role === 'CASHIER'
+  const filter = staff && clinic ? '?deptId=' + clinic : ''
   const [bills, setBills] = useState<Bill[]>([])
   const [summary, setSummary] = useState<Summary>()
   const [regFilter, setRegFilter] = useState('')
@@ -32,8 +47,8 @@ export default function Billing({ user }: { user: User }) {
     if (!quiet) setBusy(true)
     try {
       const [pending, history] = await Promise.all([
-        get<Bill[]>('/billing/pending'),
-        staff ? get<Summary>('/billing/records') : undefined,
+        get<Bill[]>('/billing/pending' + filter),
+        staff ? get<Summary>('/billing/records' + filter) : undefined,
       ])
       if (n !== version.current) return
       setBills(pending)
@@ -58,10 +73,13 @@ export default function Billing({ user }: { user: User }) {
       clearInterval(timer)
       window.removeEventListener('focus', sync)
     }
-  }, [busy])
+  }, [busy, filter])
   useEffect(() => {
     void refresh()
-  }, [staff])
+    return () => {
+      version.current++
+    }
+  }, [staff, filter])
 
   async function pay(bill: Bill) {
     if (!window.confirm('确认支付' + labels[bill.bizType] + ' ' + money(bill.amount) + '？')) return
@@ -91,6 +109,11 @@ export default function Billing({ user }: { user: User }) {
           刷新账单
         </button>
       </div>
+      {staff && (
+        <p className="hint mb-3">
+          收费范围 · <strong>{scopeName}</strong>　按挂号所属门诊统计挂号费、检查费和处方费
+        </p>
+      )}
       <div className="metrics compact">
         <div>
           待缴账单<strong>{bills.length}</strong>笔
@@ -164,7 +187,20 @@ export default function Billing({ user }: { user: User }) {
                 {summary.records.map((bill) => (
                   <tr key={bill.id}>
                     <td>{labels[bill.bizType]}</td>
-                    <td>{bill.billNo}</td>
+                    <td>
+                      {bill.billNo} · 挂号 #{bill.regId}
+                      {bill.bizType === 'EXAM' &&
+                        bill.status === 'PAID' &&
+                        bill.orderStatus === 'SCHEDULED' && (
+                          <ExamActions
+                            id={bill.bizId}
+                            date={bill.appointmentDate}
+                            refund={bill.refundable}
+                            refresh={refresh}
+                          />
+                        )}
+                      {bill.refundAmount != null && <p>已退 {money(bill.refundAmount)}</p>}
+                    </td>
                     <td>{money(bill.amount)}</td>
                     <td>
                       <span className={bill.status === 'REFUNDED' ? 'badge amber' : 'badge NORMAL'}>

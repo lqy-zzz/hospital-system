@@ -27,6 +27,9 @@ INSERT INTO sys_user (id, username, password_hash, real_name, role, phone, dept_
 (5, 'pharm1',     '$2a$10$DEMO_PLACEHOLDER_HASH_REPLACED_ON_BOOT', '陈安药师',   'PHARMACIST', '13800000005', 7,    'ON_DUTY'),
 (6, 'patient1',   '$2a$10$DEMO_PLACEHOLDER_HASH_REPLACED_ON_BOOT', '赵测试',     'PATIENT',    '13800000006', NULL, 'OFF_DUTY');
 
+-- 本地演示库的两名示例医生已完成当日打卡，团队库不执行此脚本。
+UPDATE sys_user SET duty_date = CURRENT_DATE WHERE id IN (2,3) AND role='DOCTOR' AND on_duty_status='ON_DUTY';
+
 -- 3. 患者档案（1 号演示患者特意标注青霉素过敏，答辩一键触发红牌拦截！）
 INSERT INTO patient_profile (id, user_id, patient_no, name, gender, birth_date, phone, id_card_masked, allergy_tags, blood_type, emergency_note) VALUES
 (1, 6,    'P20261227001', '赵测试', 'MALE',   '1998-05-12', '13800000006', '5101**********0011', '青霉素', 'A', '青霉素类药物严重皮疹过敏史'),

@@ -42,10 +42,10 @@
 
 - 新页面调用 `POST /auth/signup`，请求示例为 `{"phone":"13800000511","realName":"演示医生","role":"DOCTOR","password":"Training8"}`。手机号为 11 位演示登录名，首位 1，第二位 3–9。不发送真实短信。姓名必填，最长 50 个字符。注册和重置密码均要求 8 个字符以上，UTF-8 长度不超过 72 字节。账号冲突返回 409。
 - 注册返回账号信息，不返回令牌。PATIENT 额外必填 6 位字符串 `code`，验证成功后自动创建独立档案，禁止按同号匹配既有病历。DOCTOR、CASHIER、PHARMACIST、TECH 的申请初始为 `enabled=false, pendingReview=true`，密码正确但未审核时登录返回 403。ADMIN 不接受自助注册。兼容接口 `/auth/register` 始终只创建患者，必须同时提交 `phone` 和 `code`，手机号形式的 username 必须与 phone 相同。既有账号继续按原用户名登录。
-- 管理员向 `/admin/users/{id}/review` 提交 `{"approve":true,"deptId":1}`。系统只允许对应角色的开放门诊、收费、药房科室。提交 `{"approve":false}` 仅撤销待审申请，允许重新注册。状态冲突返回 409。
+- 管理员向 `/admin/users/{id}/review` 提交 `{"approve":true,"deptId":1}`。系统只允许对应角色的开放门诊、检查室、收费窗口或药房。提交 `{"approve":false}` 仅撤销待审申请，允许重新注册。状态冲突返回 409。
 - 管理员核验身份后调用 `/admin/users/{id}/reset-code`，仅面向已启用的非管理员。响应含 `code` 和 `expiresInMinutes`，有效期 15 分钟，重新签发立即覆盖旧码。数据库只保存摘要和失效时间。
 - 删除账号时服务端核对 ID 和完整登录账号。管理员或本人返回 403，待审核申请、账号不匹配、仍在候诊或接诊返回 409，已删除或不存在返回 404。待审核员工可驳回。删除医生会关闭当天和以后的排班。
-- 删除会清除登录凭据、重置码及账号手机号，吊销会话并移出账号列表。原用户 ID 和姓名保留以便追溯业务，患者档案及账单不删除。手机号重新注册后获得全新 ID 和独立档案。原档案不再用于新挂号。团队入口不开放管理接口。
+- 删除会清除登录凭据、重置码及账号手机号，吊销会话并移出账号列表。原用户 ID 和姓名保留以便追溯业务，保留历史病历。删除患者账号会在同一事务内按绑定档案 ID 删除该患者全部实训账单（含待缴、已缴和已退费），同步更新收款记录、今日有效挂号、今日实收与每日营收。旧团队库中已删除患者遗留的在诊、待检查、待复诊挂号置为已取消，保留病历，已接诊号源不回补。员工账号删除不影响患者账单。团队库启动时只清理有明确账号删除标记的历史残留账单，未绑定账号的窗口档案、普通停用账号不受影响。手机号重新注册后获得全新 ID 和独立档案。原档案不再用于新挂号。团队入口不开放管理接口。
 - GET /patients 返回的摘要增加 canDetail 和 activeSlotsToday。收费员空关键词返回 200、空数组及检索提示。收费员和医生按完整姓名、就诊卡号或手机号精确匹配，结果只包含基础标识、脱敏电话和操作提示，不提供生日、证件、过敏信息。仅收费员的 activeSlotsToday 列出今天有效挂号的时段，用于代挂防重。管理员保留模糊检索。
 - 医生无关键词时仅列出本人本科室今日候诊、当前接诊中、检查中、待复诊（含跨日）及本人已完诊患者。按关键词找到无接诊关系的患者时 canDetail 为 false。详情、维护、历史、体征、临床查询与审方在服务端再次检查关系，无权访问返回 403。医生的挂号历史仅限本人接诊记录。
 - 患者名录与关键词检索仅展示窗口独立建档和已绑定启用患者账号的档案。账号删除后旧档案不再列出，旧表单提交返回 409。历史就诊和账单仍按原权限查询。
@@ -152,7 +152,7 @@ async function saveMyProfile(update: PatientUpdate) {
 
 ### 7.2 挂号、医生队列与收费
 
-排班返回 doctorOnDutyStatus。ON_DUTY、PAUSED、OFF_DUTY 分别显示在岗接诊、暂停接诊、未打卡。医生上班时今日开放排班总余号为 0 会收到放号提示。
+排班返回 `doctorOnDutyStatus` 和 `dutyRequired`。`ON_DUTY`、`PAUSED`、`OFF_DUTY` 分别表示在岗接诊、暂停接诊、未打卡。医生打卡仅当日有效，跨日未重新打卡按未打卡处理。服务器判定当日排班的 `dutyRequired` 为 true，只有当日在岗医生的开放、未截止班次才可挂号。手动挂号、智能分配和窗口代挂均遵守此限制，提交时再次核验，未打卡或暂停返回 409，不扣号、不生成账单。未来预约不受今日打卡状态影响。已挂号记录及其缴费规则保持不变。医生上班时今日开放排班总余号为 0 会收到放号提示。
 
 同一患者按 work_date 与 time_slot 跨科室、跨排班防重。挂号事务先锁患者档案，已有 WAITING（含未缴费）、IN_CONSULT、WAIT_EXAM 或 RETURN_WAIT 时返回 409「该患者在本日此时段已有有效挂号，请先完成就诊或退号」。退号、完诊后释放该时段限制。叫号时再次锁定患者，已有其他进行中接诊返回 409。医生仅可查看和处理本科室分给本人的挂号。队列在前台每 10 秒刷新一次，页面重新可见或获得焦点时立即刷新。
 
@@ -220,7 +220,7 @@ async function saveMyProfile(update: PatientUpdate) {
 
 | 现有字段 | 数据来源与口径 |
 | --- | --- |
-| `registrations` | 当日创建且未取消的挂号数，含待缴费 |
+| `registrations` | 当日创建且未取消的挂号人次，含待缴费，排除已删除患者。按原档案绑定的账号识别，不按手机号识别。窗口独立建档与仅停用账号仍计入。审方拦截、预警和检查省时统计也排除已删除患者 |
 | `revenue` | 当日按 `paid_at` 实收且当前为 `PAID` 的账单金额，排除已退款。与收费记录的 `todayTotal` 核对 |
 | `blocked` | 当日创建且 `audit_status=BLOCK` 的正式处方数，同一处方命中多条规则仍只计一次 |
 | `averageSavedMinutes` | 当日创建的检查单按 `saved_minutes` 计算平均，含待付单。仅试算不参与，空集为 0 |
@@ -229,6 +229,13 @@ async function saveMyProfile(update: PatientUpdate) {
 | `day`、`bizType`、`amount` | 管理员查看最近七个自然日按支付日期和 REG、RX、EXAM 分组的实收。前端按日期和类别补零 |
 
 **扩展统计字段**　旧版响应不含预警数和累计省时。共享 `Overview` 兼容以下可选字段 `warned`、`totalSavedMinutes`、`generatedAt`（本地 ISO 日期时间）。预警数按当日正式处方最终状态 `WARN` 计数，累计省时与平均值取同一检查单集合求和。暂缺字段显示「暂无数据」。分时挂号量可按挂号创建时间分桶，不能当成历史队列长度。当前科室表只保存即时快照，分时队列应使用真实采样并标注采样窗口。样本不足时不提供预测，新增存储需组长统一评审。
+
+**门诊科室筛选**
+
+- `GET /analytics/overview`、`/analytics/dept-congestion`、`/analytics/daily-revenue`、`/billing/pending` 和 `/billing/records` 支持可选的 `deptId`。管理员可筛选以上全部接口，收费员可筛选账单和公开拥堵信息。省略参数表示全部范围。显式指定非正数、停用、不存在或非门诊科室返回 400。角色没有接口或筛选权限返回 403。
+- 账单、处方、检查单按原挂号单的 `dept_id` 归属，检查执行科室、收款人、发药窗口不改变归属。待缴账单可叠加 `patientId`。退费明细保留，今日实收与趋势仅计已收款净额。患者只能查看自己的待缴账单，不能指定科室。
+- 概览返回 `deptId`、`waiting`（已缴挂号费的今日待诊及待复诊患者去重）、`inConsult`（接诊中人次）、`completed`（今日诊毕人次）。今日有效挂号按创建时间统计，排除已退号和已删除患者。仅全院概览提供 `lowStock`。医生的概览限定所属门诊，无营收金额或全院库存，七日营收接口仅管理员可访问。
+- 医生看板查询本科室拥堵，禁止跨门诊。为兼容检查调度，医生不指定科室读取拥堵时同时获得检查室的匿名队列。其他角色不指定科室仍可按原权限读取公共队列。筛选不授予跨科接诊、患者档案或管理权限。
 
 **拥堵预测兼容**　对 `GET /analytics/dept-congestion` 的数组调用 `rows.map(normalizeCongestion)`。旧响应保留即时数据并返回空样本和空预测。扩展响应的 `recentSamples` 每点包含 `sampledAt` 和 `queue`，如提供 `sampleCount` 须与数组长度一致。仅当服务端 `forecastAvailable=true`、至少 3 点且 `sampleWindowSeconds ≥ 20`、`forecast` 依次含第 1、2 小时的有效人数与等待分钟数时展示预测。当前和预测负荷率均向下取整。服务端应按科室和时间间隔采样，避免多个窗口轮询挤掉历史。
 
@@ -284,7 +291,7 @@ async function saveMyProfile(update: PatientUpdate) {
 | GET /scheduling/journey | 患者 | 只返回本人 visits、exams、prescriptions。挂号费与诊疗状态分开。检查含地点、报告、签发人和完成时间，处方排除已撤销、被替换和被拦截的版本 |
 | GET /scheduling/tech/queue | 医技人员 TECH | 按缴费时间列出本人检查室的已付项目，含明细 id、患者姓名、单号、项目、状态和叫号人编号 |
 | POST /scheduling/tech/{id}/call | 医技人员 | 空对象。检查前置约束和间隔，通过后将 PENDING 改为 CALLED |
-| POST /scheduling/tech/{id}/report | 原叫号医技人员 | {"text":"虚构实训报告"}，非空且最多 2000 字符。保存报告和签发时间并置为 DONE，不能重复发布 |
+| POST /scheduling/tech/{id}/report | 当前负责的在岗医技人员 | {"text":"虚构实训报告"}，非空且最多 2000 字符。保存报告和签发时间并置为 DONE，不能重复发布 |
 | GET /pharmacy/reviews | 药师 | 返回待审处方数组。每条含 context、prescription 和 items，展示姓名、就诊卡号、过敏史、诊断、开方医生、药品与用法 |
 | POST /pharmacy/reviews/{id} | 药师 | {"approve":true,"reason":""}，审核意见最多 500 字符。退回必须填原因。仅 PENDING_REVIEW 可审核，重复处理返回 409 |
 | GET /pharmacy/reviews/returned/{regId} | 本次接诊医生 | 查询 RETURNED 处方、审核意见和原明细 |
@@ -294,3 +301,26 @@ async function saveMyProfile(update: PatientUpdate) {
 - 医生结束本次接诊时有未完成检查则转入 WAIT_EXAM。每张申请单全部完成才置 DONE，同次就诊的最后一单完成后转 RETURN_WAIT。医生跨日也可叫回原挂号，不重复占用号源或收取挂号费。检查未完成时提交新处方返回 409。
 - 药师通过后转 PENDING_PAY 并在同一事务生成一张账单。退回转 RETURNED，已完诊挂号重新进入原医生队列。医生通过 POST /doctor/prescriptions 传入原单编号 replacesId 和完整明细，重新执行前置审方。新单通过预检后旧单转 REPLACED。未处理退方禁止完诊。
 - 已缴费的 PAID 处方进入发药队列，响应另含 patientName 和 patientNo。确认发药成功转 DISPENSED。既有账单仍按原支付、发药状态继续处理。
+
+## 门诊、医技交班和库存增补
+
+以下路径沿用 `/api/v1` 前缀。日期按医院服务器本地日期计算。
+
+- `GET /departments` 的门诊排队人数为当天已缴挂号费且候诊的患者与待复诊患者的去重人数。已叫号、未付款、退号和完诊均不占候诊队列。团队运营看板使用实际门诊及检查队列，独立演示看板仍支持模拟。
+- `POST /departments` 新增 `amMinutes`（30–300）、`pmMinutes`（30–240）、`returnPercent`（0–50），默认分别为 180、180、10。自动排班按扣除预留时间后的班长除以医生近 28 天本科接诊均值向下取整，最少 1 号。取 2–120 分钟的完诊样本，少于 3 次用科室均值，否则向上取整并限制在科室均值的半倍至两倍之间。历史需求可下调放号量。已有号源总量不重算。
+- `GET /schedules` 返回 `expired` 和 `endTime`。上午 08 点、下午 14 点开始，夜诊 21 点截止。截止时刻起新排班、挂号、补缴挂号费返回 409。已付款挂号不自动作废。
+- `GET /scheduling/alerts` 仅患者本人，返回含 `eventKey` 和 `message` 的提醒列表。覆盖接诊、检查叫号、当日报告、复诊和取药。页面每 10 秒和切回前台时刷新，确认后当前页面会话不再重复提示。
+
+| 接口 | 角色 | 行为 |
+|---|---|---|
+| GET、POST /scheduling/tech/duty | 医技 | 查询布尔值，提交 `{"onDuty":true}` 或 false。当日有效，跨日须重新打卡。未上班队列为空，叫号和报告返回 403 |
+| GET /scheduling/tech/colleagues | 医技 | 本检查室其他在岗人员的 id 和 name |
+| POST /scheduling/tech/{id}/handover | 医技 | 已叫号项目的负责人提交 `{"targetId":数字编号}`，目标须为同室其他在岗人员。记录交出人和时间，接班人继续签发 |
+| POST /scheduling/orders/{id}/reschedule | 本人、收费员、管理员 | 提交 date（YYYY-MM-DD），今天至未来 30 天。仅处理已缴单的未检项目，改约当天须有人在岗。未来项目到期前退出实时路线及队列 |
+| POST /scheduling/orders/{id}/refund | 收费员、管理员 | 提交 reason（1–200 字）及可选的 expectedAmount 核对可退金额。返回模拟退款金额。已叫号、重复退费、部分退费缺少历史单价或金额已变均返回 409 |
+
+开单、缴费检查对应检查室是否有人当日上岗。有已叫号项目须先完成或交接。最后一位值班人有到期已缴项目时不能下班或删除账号。已叫号的检查单暂不可改约或退费。全部退费时账单记 REFUNDED，部分退费保留已完成报告，账单为 PAID 且金额改为净额。原检查单保留原价、退费原因、金额、时间和操作人。无未结检查时自动进入待复诊。
+
+`GET /billing/records` 检查账单补充 orderStatus、appointmentDate、refundAmount、refundable。`GET /scheduling/journey` 检查补充 orderId、appointmentDate、refundAmount（按单统计），新增 RESCHEDULED 和 CANCELLED 状态。含中药的处方提交时必须提供 doseCount（1–99 的整数）与 preparation（煎服方式，最多 200 字），只写入中药处方，患者进度同步显示。每项 qty 是整张处方发药总量。
+
+新增及补货 `POST /pharmacy/drugs` 必填 batchNo（最多 48 字）及 expiresOn（当天或以后）。同药同批须保持相同有效期。列表增加 batches、expiredQty、nearExpiryQty（含今天到未来 30 天）、usableQty，安全库存按可发数量判断。发药在同一事务中按有效期从早到晚扣减，再使用升级前未登记的库存。过期库存不可发药，数量不足整单回滚。

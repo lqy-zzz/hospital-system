@@ -36,10 +36,21 @@ export function Orders({
   waitingForReports = false,
 }: Context & { preview?: boolean; waitingForReports?: boolean }) {
   const returned = useFlow<
-    { prescription: { id: number; rxNo: string; reviewNote: string }; items: Line[] }[]
+    {
+      prescription: {
+        doseCount?: number
+        preparation?: string
+        id: number
+        rxNo: string
+        reviewNote: string
+      }
+      items: Line[]
+    }[]
   >(!preview && current ? '/pharmacy/reviews/returned/' + current.id : null)
   const [replacesId, replace] = useState<number>()
-  const [drugs, setDrugs] = useState<(Drug & { stockQty: number; price: number })[]>([]),
+  const [drugs, setDrugs] = useState<
+      (Drug & { usableQty: number; stockQty: number; price: number })[]
+    >([]),
     [catalog, setCatalog] = useState<Catalog>()
   const [dept, setDept] = useState('')
   const [term, search] = useState('')
@@ -103,6 +114,9 @@ export function Orders({
     show('')
     fail('')
   }
+  const [doseCount, doses] = useState(1),
+    [preparation, prepare] = useState('')
+  const herbs = lines.some((l) => drugs.find((d) => d.id === l.drugId)?.pharmacyType === 'TCM')
   const valid =
     lines.length > 0 &&
     lines.every((l) => Number.isInteger(l.qty) && l.qty > 0 && drugs.some((d) => d.id === l.drugId))
@@ -122,16 +136,27 @@ export function Orders({
           }),
         )
       else if (kind === 'rx' && regId) {
-        const result = await post<{ audit: Audit; prescriptions: { rxNo: string; pharmacyType: 'WEST' | 'TCM' }[] }>(
-          '/doctor/prescriptions',
-          { regId, items: lines, replacesId },
-        )
+        const result = await post<{
+          audit: Audit
+          prescriptions: { rxNo: string; pharmacyType: 'WEST' | 'TCM' }[]
+        }>('/doctor/prescriptions', {
+          regId,
+          items: lines,
+          replacesId,
+          ...(herbs ? { doseCount, preparation } : {}),
+        })
         setLines([])
+        doses(1)
+        prepare('')
         replace(undefined)
         returned.refresh()
         report(result.audit)
-        show('处方已开具，待药师审方　' + result.prescriptions.map((rx) =>
-          (rx.pharmacyType === 'TCM' ? '中药房 ' : '西药房 ') + rx.rxNo).join('、'))
+        show(
+          '处方已开具，待药师审方　' +
+            result.prescriptions
+              .map((rx) => (rx.pharmacyType === 'TCM' ? '中药房 ' : '西药房 ') + rx.rxNo)
+              .join('、'),
+        )
         refresh()
       } else if (kind === 'exam' && regId) {
         const order = await post<{
@@ -185,6 +210,8 @@ export function Orders({
                   onClick={() => {
                     if (!lines.length || confirm('载入原处方将覆盖当前草稿，是否继续？')) {
                       replace(p.id)
+                      doses(p.doseCount ?? 1)
+                      prepare(p.preparation ?? '')
                       edit(
                         items.map(({ drugId, qty, dosageUsage }) => ({ drugId, qty, dosageUsage })),
                       )
@@ -219,6 +246,29 @@ export function Orders({
           ))}
         {!preview && returned.error && <p role="alert">{returned.error}</p>}
         <h3>{preview ? '处方预检' : '药品处方'}</h3>
+        {herbs && !preview && (
+          <div className="mt-3 space-y-2">
+            <p className="hint">药品数量填写全部剂数的合计用量，计费和发药不再乘以剂数。</p>
+            <label className="field">
+              中药剂数
+              <input
+                type="number"
+                min={1}
+                max={99}
+                value={doseCount || ''}
+                onChange={(e) => doses(Number(e.target.value))}
+              />
+            </label>
+            <label className="field">
+              煎服方式
+              <input
+                maxLength={200}
+                value={preparation}
+                onChange={(e) => prepare(e.target.value)}
+              />
+            </label>
+          </div>
+        )}
         {loaded && !drugs.length && <p className="hint">暂无药品，请联系药房维护药品目录。</p>}
         {preview && demo && (
           <>
@@ -273,7 +323,8 @@ export function Orders({
                 </button>
               </div>
               <small>
-                {drug?.spec}　{drug?.pharmacyType === 'TCM' ? '中药房' : '西药房'}　库存 {drug?.stockQty}　单价 ¥{drug?.price.toFixed(2)}
+                {drug?.spec}　{drug?.pharmacyType === 'TCM' ? '中药房' : '西药房'}　可发{' '}
+                {drug?.usableQty}　单价 ¥{drug?.price.toFixed(2)}
               </small>
               {!preview && (
                 <input
@@ -302,7 +353,16 @@ export function Orders({
           {!preview && (
             <button
               className="solid"
-              disabled={waitingForReports || !valid || lines.some((l) => !l.dosageUsage.trim())}
+              disabled={
+                waitingForReports ||
+                (herbs &&
+                  (!Number.isInteger(doseCount) ||
+                    doseCount < 1 ||
+                    doseCount > 99 ||
+                    !preparation.trim())) ||
+                !valid ||
+                lines.some((l) => !l.dosageUsage.trim())
+              }
               onClick={() => submit('rx')}
             >
               {replacesId ? '重新提交处方' : '提交处方'}

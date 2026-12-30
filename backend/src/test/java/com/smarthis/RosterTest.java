@@ -122,6 +122,26 @@ group by work_date,time_slot having count(*)>1
                                 .param(dept)
                                 .query(Integer.class)
                                 .single())
-                .isEqualTo(18);
+                .isEqualTo(16);
+    }
+
+    @Test
+    void personalDurationAndShiftEnd() {
+        var samples = new java.util.IntSummaryStatistics();
+        samples.accept(15);
+        samples.accept(15);
+        assertThat(com.smarthis.module.resource.RosterService.capacity(180, 10, 10, samples))
+                .isEqualTo(16);
+        samples.accept(15);
+        assertThat(com.smarthis.module.resource.RosterService.capacity(180, 10, 10, samples))
+                .isEqualTo(10);
+        assertThat(com.smarthis.module.resource.RosterService.capacity(240, 0, 10, samples))
+                .isEqualTo(16);
+        var day = LocalDate.now();
+        var end = com.smarthis.module.resource.ClinicHours.end("AM", 180, 180);
+        assertThat(com.smarthis.module.resource.ClinicHours.expired(day, end, day.atTime(10, 59)))
+                .isFalse();
+        assertThat(com.smarthis.module.resource.ClinicHours.expired(day, end, day.atTime(11, 0)))
+                .isTrue();
     }
 }

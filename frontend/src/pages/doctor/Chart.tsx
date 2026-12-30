@@ -38,7 +38,13 @@ type Bill = {
   status: string
   createdAt: string
 }
-type DrugLine = { id: number; prescriptionId: number; drugName: string; qty: number; dosageUsage: string }
+type DrugLine = {
+  id: number
+  prescriptionId: number
+  drugName: string
+  qty: number
+  dosageUsage: string
+}
 type Snapshot = {
   profile: ProfileDetail
   history: HistoryData
@@ -101,6 +107,7 @@ function RouteList({ id }: { id: number }) {
           <b>{s.stepOrder}</b>
           <span>
             {s.floorNo} 楼 · {s.examName}
+            {s.status === 'CANCELLED' ? ' · 已取消' : ''}
             {s.reportText && (
               <span className="block whitespace-pre-wrap break-all">
                 报告 · {time(s.finishedAt!)}　{s.reportText}

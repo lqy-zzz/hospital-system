@@ -5,6 +5,7 @@ import static com.smarthis.common.BusinessException.*;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.smarthis.common.*;
 import com.smarthis.module.patient.*;
+import com.smarthis.module.resource.ClinicScope;
 
 import jakarta.validation.constraints.*;
 
@@ -18,6 +19,9 @@ import java.util.*;
 
 @Service
 public class BillingServiceImpl implements BillingService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.smarthis.module.resource.ClinicHours hours;
+
     private final BillingRecordMapper bills;
     private final PatientProfileMapper patients;
     private final JdbcClient db;
@@ -29,8 +33,17 @@ public class BillingServiceImpl implements BillingService {
         this.db = db;
     }
 
+    private QueryWrapper<BillingRecord> scope(Long deptId) {
+        var query = new QueryWrapper<BillingRecord>();
+        if (deptId != null)
+            query.apply(
+                    "reg_id in (select id from registration where dept_id={0})",
+                    ClinicScope.resolve(db, deptId));
+        return query;
+    }
+
     @Override
-    public List<BillingRecord> pending(Long patientId) {
+    public List<BillingRecord> pending(Long patientId, Long deptId) {
         if (Actor.is("PATIENT"))
             patientId =
                     found(
@@ -39,7 +52,7 @@ public class BillingServiceImpl implements BillingService {
                                                     .eq("user_id", Actor.id())))
                             .id;
         return bills.selectList(
-                new QueryWrapper<BillingRecord>()
+                scope(deptId)
                         .eq("status", "UNPAID")
                         .notInSql("reg_id", "select id from registration where status='CANCELLED'")
                         .eq(patientId != null, "patient_id", patientId)
@@ -55,6 +68,13 @@ public class BillingServiceImpl implements BillingService {
                     Objects.equals(found(patients.selectById(bill.patientId)).userId, Actor.id()),
                     403,
                     "仅限本人");
+        if ("EXAM".equals(bill.bizType)) {
+            db.sql("select id from registration where id=? for update")
+                    .param(bill.regId)
+                    .query(Long.class)
+                    .single();
+            com.smarthis.module.scheduling.ExamStaff.requireStaff(db, bill.bizId);
+        }
         // 与退号统一按挂号单、账单的顺序加锁，避免退号后通过旧账单 ID 支付。
         if ("REG".equals(bill.bizType)) {
             var state =
@@ -63,6 +83,11 @@ public class BillingServiceImpl implements BillingService {
                             .query(String.class)
                             .optional();
             require(state.filter("WAITING"::equals).isPresent(), 409, "挂号单已失效");
+            hours.check(
+                    db.sql("select schedule_id from registration where id=?")
+                            .param(bill.regId)
+                            .query(Long.class)
+                            .single());
         }
         changed(
                 db.sql(
@@ -98,13 +123,34 @@ where id=? and status='UNPAID'
     }
 
     @Override
-    public Summary records() {
+    public Summary records(Long deptId) {
         var today = LocalDate.now().atStartOfDay();
-        var records =
-                bills.selectList(
-                        new QueryWrapper<BillingRecord>()
-                                .isNotNull("paid_at")
-                                .orderByDesc("paid_at"));
+        var records = bills.selectList(scope(deptId).isNotNull("paid_at").orderByDesc("paid_at"));
+        var byOrder = new java.util.HashMap<Long, BillingRecord>();
+        for (var bill : records) if ("EXAM".equals(bill.bizType)) byOrder.put(bill.bizId, bill);
+        if (!byOrder.isEmpty())
+            db.sql(
+                            """
+select o.id,o.status,o.appointment_date,o.refund_amount,
+case when count(case when p.status='CALLED' then 1 end)>0 then null
+when count(case when p.status='DONE' then 1 end)=0 then o.total_amount
+when count(case when p.status='PENDING' and p.order_price is null then 1 end)>0 then null
+else sum(case when p.status='PENDING' then p.order_price else 0 end) end as refundable
+from exam_order o join exam_schedule_plan p on p.exam_order_id=o.id
+where o.id in (:ids) group by o.id,o.status,o.appointment_date,o.refund_amount,o.total_amount
+""")
+                    .param("ids", byOrder.keySet())
+                    .query(
+                            rs -> {
+                                while (rs.next()) {
+                                    var b = byOrder.get(rs.getLong(1));
+                                    b.orderStatus = rs.getString(2);
+                                    b.appointmentDate = rs.getObject(3, LocalDate.class);
+                                    b.refundAmount = rs.getBigDecimal(4);
+                                    b.refundable = rs.getBigDecimal(5);
+                                }
+                                return true;
+                            });
         return new Summary(
                 records,
                 records.stream()

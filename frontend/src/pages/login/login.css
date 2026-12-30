@@ -4,7 +4,8 @@
   padding: calc(var(--bar) + 28px) 24px 28px;
   display: grid;
   place-items: center;
-  background: #f4f4f4;
+  isolation: isolate;
+  background: #e2edf4;
 }
 .login .topbar > div {
   display: flex;
@@ -17,27 +18,34 @@
 .login .clinic {
   gap: 8px;
 }
+.login .hospital {
+  position: fixed;
+  inset: var(--bar) 0 0;
+  width: 100%;
+  height: calc(100dvh - var(--bar));
+  object-fit: cover;
+  object-position: 42% center;
+  z-index: -1;
+}
+.campus-credit {
+  position: fixed;
+  bottom: 10px;
+  left: 10px;
+  padding: 6px;
+  color: white;
+  background: rgb(0 0 0 / 45%);
+  border-radius: 50%;
+}
 .access-wrap {
-  width: min(1120px, 100%);
+  width: min(1280px, 92%);
   min-width: 0;
 }
 .access-panel {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(380px, 44%, 492px);
+  width: min(460px, 100%);
+  margin-left: auto;
   background: white;
   border: 1px solid var(--line);
-}
-.campus {
-  display: block;
-  position: relative;
-}
-.campus .hospital {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: 42% center;
+  box-shadow: 0 10px 36px rgb(0 35 52 / 16%);
 }
 .access-form {
   min-width: 0;
@@ -195,19 +203,21 @@
 }
 @media (max-width: 760px) {
   .access-wrap {
-    max-width: 460px;
+    width: min(420px, 100%);
   }
-  .access-panel {
-    display: block;
+  .campus-credit {
+    position: absolute;
+    top: calc(var(--bar) + 8px);
+    bottom: auto;
   }
-  .campus {
-    height: clamp(100px, 18dvh, 158px);
+  .login .hospital {
+    object-position: 65% center;
   }
   .login .topbar .clinic {
     display: none;
   }
   .login {
-    padding: calc(var(--bar) + 20px) 14px 20px;
+    padding: calc(var(--bar) + 44px) 14px 20px;
   }
   .login .topbar .wordmark {
     padding: 0 12px;

@@ -1,3 +1,4 @@
+import { ExamActions } from './ExamActions'
 import { go } from '../layouts/navigation'
 import { useFlow, stamp } from './flow'
 type Visit = {
@@ -14,6 +15,9 @@ type Visit = {
   advice?: string
 }
 type Exam = {
+  orderId: number
+  appointmentDate?: string
+  refundAmount?: number
   id: number
   regId: number
   examName: string
@@ -26,6 +30,8 @@ type Exam = {
   reporter?: string
 }
 type Rx = {
+  doseCount?: number
+  preparation?: string
   id: number
   regId: number
   rxNo: string
@@ -37,6 +43,8 @@ type Rx = {
 type Journey = { visits: Visit[]; exams: Exam[]; prescriptions: Rx[] }
 const money = (value: number) => '¥' + Number(value).toFixed(2)
 const labels: Record<string, string> = {
+  RESCHEDULED: '已改约',
+  CANCELLED: '已取消',
   WAITING: '等待医生叫号',
   IN_CONSULT: '医生接诊中',
   WAIT_EXAM: '等待检查报告',
@@ -51,12 +59,31 @@ const labels: Record<string, string> = {
   PAID: '已缴费，请到药房取药',
   DISPENSED: '已发药',
 }
-function VisitCard({ visit: v, exams, rx }: { visit: Visit; exams: Exam[]; rx: Rx[] }) {
+function VisitCard({
+  visit: v,
+  exams,
+  rx,
+  refresh,
+}: {
+  refresh: () => Promise<void>
+  visit: Visit
+  exams: Exam[]
+  rx: Rx[]
+}) {
   const unpaid = v.payment === 'UNPAID',
     pay = unpaid || [...exams, ...rx].some((i) => i.status === 'PENDING_PAY')
   const route = exams.some((e) => ['PENDING', 'CALLED'].includes(e.status))
+  const future = exams.find((e) => e.status === 'RESCHEDULED')
+  const actions = exams.filter(
+    (e, i) =>
+      ['PENDING', 'RESCHEDULED'].includes(e.status) &&
+      !exams.some((x) => x.orderId === e.orderId && x.status === 'CALLED') &&
+      exams.findIndex(
+        (x) => x.orderId === e.orderId && ['PENDING', 'RESCHEDULED'].includes(x.status),
+      ) === i,
+  )
   const activeRx = rx.find((x) => x.status !== 'DISPENSED')
-  const complete = v.status === 'COMPLETED' && !activeRx && !pay && !route
+  const complete = v.status === 'COMPLETED' && !activeRx && !pay && !route && !future
   const next = unpaid
     ? '请先缴挂号费'
     : v.status === 'RETURN_WAIT'
@@ -65,11 +92,13 @@ function VisitCard({ visit: v, exams, rx }: { visit: Visit; exams: Exam[]; rx: R
         ? '有待缴费用'
         : route
           ? '请按实时路线完成检查'
-          : v.status === 'COMPLETED'
-            ? activeRx
-              ? labels[activeRx.status]
-              : '本次就诊已完成'
-            : labels[v.status]
+          : future
+            ? '请于 ' + future.appointmentDate + ' 前往检查'
+            : v.status === 'COMPLETED'
+              ? activeRx
+                ? labels[activeRx.status]
+                : '本次就诊已完成'
+              : labels[v.status]
   return (
     <section className="panel mb-5 space-y-4">
       <div className="linehead flex-wrap gap-3">
@@ -83,7 +112,9 @@ function VisitCard({ visit: v, exams, rx }: { visit: Visit; exams: Exam[]; rx: R
         </div>
         <strong className={complete ? 'text-green-700' : 'text-blue-700'}>{next}</strong>
       </div>
-      <p className="hint">已缴合计 {money(v.paidTotal)} · 待缴合计 {money(v.dueTotal)}</p>
+      <p className="hint">
+        已缴合计 {money(v.paidTotal)} · 待缴合计 {money(v.dueTotal)}
+      </p>
       <div className="actions">
         {pay && (
           <button className="solid" onClick={() => go('/billing')}>
@@ -114,8 +145,20 @@ function VisitCard({ visit: v, exams, rx }: { visit: Visit; exams: Exam[]; rx: R
                 <span className="badge blue">{labels[e.status]}</span>
               </div>
               <p className="hint">
-                {e.room} · {e.floorNo} 楼 · {e.price == null ? '历史单项价格未留存' : money(e.price)}
+                {e.room} · {e.floorNo} 楼 ·{' '}
+                {e.price == null ? '历史单项价格未留存' : money(e.price)}
               </p>
+              {e.status === 'CANCELLED' &&
+                e.refundAmount != null &&
+                exams.find((x) => x.orderId === e.orderId && x.status === 'CANCELLED') === e && (
+                  <p>该单已退 {money(e.refundAmount)}</p>
+                )}
+              {actions.includes(e) && (
+                <>
+                  <p className="hint">改约适用于本单全部未检项目，退费请联系收费窗口。</p>
+                  <ExamActions id={e.orderId} date={e.appointmentDate} refresh={refresh} />
+                </>
+              )}
               {e.reportText && (
                 <div className="bg-gray-50 p-3 mt-2 border-l-2 border-teal-700">
                   <p className="whitespace-pre-wrap break-all">{e.reportText}</p>
@@ -134,11 +177,18 @@ function VisitCard({ visit: v, exams, rx }: { visit: Visit; exams: Exam[]; rx: R
           {rx.map((x) => (
             <div key={x.id}>
               <div className="linehead flex-wrap">
-                <span className="break-all">{x.rxNo} · {x.pharmacyType === 'TCM' ? '中药房' : '西药房'}</span>
+                <span className="break-all">
+                  {x.rxNo} · {x.pharmacyType === 'TCM' ? '中药房' : '西药房'}
+                </span>
                 <b>
                   {labels[x.status]}　{stamp(x.dispensedAt)}
                 </b>
               </div>
+              {x.doseCount && (
+                <p className="break-all">
+                  共 {x.doseCount} 剂 · 煎服方式　{x.preparation}
+                </p>
+              )}
               {x.reviewNote && <p className="hint break-all">药师意见　{x.reviewNote}</p>}
             </div>
           ))}
@@ -148,7 +198,7 @@ function VisitCard({ visit: v, exams, rx }: { visit: Visit; exams: Exam[]; rx: R
   )
 }
 export default function JourneyPage() {
-  const { data, header } = useFlow<Journey>('/scheduling/journey')
+  const { data, header, refresh } = useFlow<Journey>('/scheduling/journey')
   return (
     <>
       {header('我的就诊', '按挂号记录查看候诊、检查报告、复诊和取药进度。每 10 秒自动更新。')}
@@ -164,6 +214,7 @@ export default function JourneyPage() {
         <VisitCard
           key={v.id}
           visit={v}
+          refresh={refresh}
           exams={data.exams.filter((e) => e.regId === v.id)}
           rx={data.prescriptions.filter((r) => r.regId === v.id)}
         />

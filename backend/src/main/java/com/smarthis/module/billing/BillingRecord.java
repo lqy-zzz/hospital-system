@@ -12,6 +12,18 @@ public class BillingRecord {
     @TableId(type = IdType.AUTO)
     public Long id;
 
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    public String orderStatus;
+
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    public java.time.LocalDate appointmentDate;
+
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    public BigDecimal refundAmount;
+
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    public BigDecimal refundable;
+
     public String billNo;
     public Long regId;
     public Long patientId;

@@ -143,7 +143,10 @@ function AccountAction({
         {deleting ? (
           <>
             <p className="my-3">
-              删除后无法恢复登录，当前会话和重置码将失效。原手机号可重新注册，历史病历和账单保留，不会转给新账号。
+              删除后无法恢复登录，当前会话和重置码将失效。原手机号可重新注册。
+              {user.role === 'PATIENT'
+                ? '该患者的挂号费、检查费和处方费账单将一并删除，挂号和实收统计会同步更新。历史病历保留，不转给新账号。'
+                : '历史病历和患者账单保留。'}
               {user.role === 'DOCTOR' && '该医生今天及以后的排班也将关闭。'}
             </p>
             <label>
@@ -264,6 +267,9 @@ function ClinicForm({
         floorNo: Number(form.get('floorNo')),
         zoneIndex: Number(form.get('zoneIndex')),
         avgServiceMinutes: Number(form.get('avgServiceMinutes')),
+        amMinutes: Number(form.get('amMinutes')),
+        pmMinutes: Number(form.get('pmMinutes')),
+        returnPercent: Number(form.get('returnPercent')),
       })
       onCreated(unit)
     } catch (e) {
@@ -349,6 +355,28 @@ function ClinicForm({
               defaultValue={current?.avgServiceMinutes ?? 10}
             />
           </label>
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                ['amMinutes', '上午时长（分）', 30, 300, 180],
+                ['pmMinutes', '下午时长（分）', 30, 240, 180],
+                ['returnPercent', '复诊预留（%）', 0, 50, 10],
+              ] as const
+            ).map(([key, label, min, max, def]) => (
+              <label key={key}>
+                {label}
+                <input
+                  className="entry mt-1"
+                  type="number"
+                  name={key}
+                  min={min}
+                  max={max}
+                  defaultValue={current?.[key] ?? def}
+                  required
+                />
+              </label>
+            ))}
+          </div>
           {error && <p role="alert">{error}</p>}
           <div className="actions justify-end">
             <button type="button" className="outline-btn" onClick={close}>
@@ -494,7 +522,11 @@ export function Administration() {
               refresh={() => {
                 if (selected.deleting) {
                   setRows((list) => list.filter((r) => r.id !== selected.user.id))
-                  notify('账号已删除，历史业务记录已保留。')
+                  notify(
+                    selected.user.role === 'PATIENT'
+                      ? '账号已删除，患者账单已同步删除。'
+                      : '账号已删除，历史业务记录已保留。',
+                  )
                 }
                 reload((n) => n + 1)
               }}

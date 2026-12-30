@@ -18,6 +18,15 @@ public class SysUser {
     public String phone;
     public Long deptId;
     public String onDutyStatus;
+    @com.fasterxml.jackson.annotation.JsonIgnore public java.time.LocalDate dutyDate;
+
+    @com.fasterxml.jackson.annotation.JsonGetter("onDutyStatus")
+    public String effectiveDuty() {
+        if (("DOCTOR".equals(role) || "TECH".equals(role))
+                && !java.time.LocalDate.now().equals(dutyDate)) return "OFF_DUTY";
+        return onDutyStatus;
+    }
+
     public Boolean enabled;
     public Boolean pendingReview;
     @com.fasterxml.jackson.annotation.JsonIgnore public Integer credentialVersion;

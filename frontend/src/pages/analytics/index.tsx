@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Activity,
   BadgeAlert,
@@ -57,7 +57,15 @@ function percentWidth(value: number) {
   return `${Math.max(4, Math.min(100, value))}%`
 }
 
-export default function AnalyticsPage({ user }: { user: User }) {
+export default function AnalyticsPage({
+  user,
+  clinic = 0,
+  scopeName,
+}: {
+  user: User
+  clinic?: number
+  scopeName?: string
+}) {
   const [overview, setOverview] = useState<Overview | null>(null)
   const [congestion, setCongestion] = useState<Congestion[]>([])
   const [revenue, setRevenue] = useState<DailyRevenue[]>([])
@@ -70,35 +78,50 @@ export default function AnalyticsPage({ user }: { user: User }) {
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null)
   const admin = user.role === 'ADMIN'
 
+  const latestRequest = useRef(0)
   async function loadDashboard(silent = false) {
+    const request = ++latestRequest.current
     if (silent) setRefreshing(true)
     else setLoading(true)
     try {
       const [nextOverview, nextCongestion, nextRevenue] = await Promise.all([
-        analyticsApi.overview(),
-        analyticsApi.congestion(),
-        admin ? analyticsApi.revenue() : Promise.resolve([]),
+        analyticsApi.overview(clinic),
+        analyticsApi.congestion(admin ? clinic : (user.deptId ?? 0)),
+        admin ? analyticsApi.revenue(clinic) : Promise.resolve([]),
       ])
+      if (request !== latestRequest.current) return
       setOverview(nextOverview)
       setCongestion(nextCongestion)
       setRevenue(nextRevenue)
       setUpdatedAt(new Date())
       setError('')
     } catch (cause) {
-      setError(errorMessage(cause))
+      if (request === latestRequest.current) setError(errorMessage(cause))
     } finally {
-      setLoading(false)
-      setRefreshing(false)
+      if (request === latestRequest.current) {
+        setLoading(false)
+        setRefreshing(false)
+      }
     }
   }
 
   useEffect(() => {
     void loadDashboard()
-    const timer = window.setInterval(() => void loadDashboard(true), 30_000)
-    return () => window.clearInterval(timer)
+    function sync() {
+      if (!document.hidden) void loadDashboard(true)
+    }
+    const timer = window.setInterval(sync, 10_000)
+    window.addEventListener('focus', sync)
+    document.addEventListener('visibilitychange', sync)
+    return () => {
+      latestRequest.current++
+      window.clearInterval(timer)
+      window.removeEventListener('focus', sync)
+      document.removeEventListener('visibilitychange', sync)
+    }
     // 用户角色决定是否请求管理员专属营收接口。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [admin])
+  }, [admin, clinic, user.deptId])
 
   async function resetRushHour() {
     setResetting(true)
@@ -123,18 +146,27 @@ export default function AnalyticsPage({ user }: { user: User }) {
           label: '今日有效挂号',
           value: overview.registrations.toLocaleString('zh-CN'),
           unit: '人次',
-          detail: '实时汇总今日非取消挂号',
+          detail: '不含已退号和已删除患者的挂号',
           icon: Users,
           tone: 'blue',
         },
-        {
-          label: '今日实收金额',
-          value: money.format(Number(overview.revenue)),
-          unit: '',
-          detail: '仅统计已支付且未退费账单',
-          icon: WalletCards,
-          tone: 'green',
-        },
+        admin
+          ? {
+              label: '今日实收金额',
+              value: overview.revenue == null ? '—' : money.format(Number(overview.revenue)),
+              unit: '',
+              detail: '仅统计已支付且未退费账单',
+              icon: WalletCards,
+              tone: 'green',
+            }
+          : {
+              label: '今日诊毕',
+              value: overview.completed?.toLocaleString('zh-CN') ?? '—',
+              unit: '人次',
+              detail: '本科室今日已完成接诊',
+              icon: CheckCircle2,
+              tone: 'green',
+            },
         {
           label: '成功拦截危险处方',
           value: overview.blocked.toLocaleString('zh-CN'),
@@ -157,14 +189,23 @@ export default function AnalyticsPage({ user }: { user: User }) {
           icon: Clock3,
           tone: 'violet',
         },
-        {
-          label: '低库存药品预警',
-          value: overview.lowStock.toLocaleString('zh-CN'),
-          unit: '种',
-          detail: '库存已触及或低于安全线',
-          icon: PackageOpen,
-          tone: 'amber',
-        },
+        clinic || !admin
+          ? {
+              label: '当前候诊',
+              value: overview.waiting?.toLocaleString('zh-CN') ?? '—',
+              unit: '人',
+              detail: '含已缴费待诊及待复诊患者',
+              icon: Stethoscope,
+              tone: 'amber',
+            }
+          : {
+              label: '低库存药品预警',
+              value: overview.lowStock?.toLocaleString('zh-CN') ?? '—',
+              unit: '种',
+              detail: '库存已触及或低于安全线',
+              icon: PackageOpen,
+              tone: 'amber',
+            },
       ]
     : []
 
@@ -225,7 +266,16 @@ export default function AnalyticsPage({ user }: { user: User }) {
               实时
             </span>
           </div>
-          <p>查看各科室候诊负荷、审方拦截和检查节省时间。</p>
+          <p>
+            统计范围 · <strong>{scopeName}</strong>
+            {overview?.inConsult != null && (
+              <>
+                　接诊中 {overview.inConsult} 人次
+                {admin && <>　今日诊毕 {overview.completed} 人次</>}
+                {admin && !clinic && <>　门诊候诊 {overview.waiting} 人</>}
+              </>
+            )}
+          </p>
         </div>
         <div className="ana-hero-actions">
           <span className="ana-updated">
@@ -241,7 +291,7 @@ export default function AnalyticsPage({ user }: { user: User }) {
             <RefreshCw size={16} className={refreshing ? 'ana-spin' : ''} />
             {refreshing ? '同步中' : '刷新'}
           </button>
-          {admin && overview?.demoData && (
+          {admin && !clinic && overview?.demoData && (
             <button
               className="ana-button ana-button-reset"
               onClick={() => setConfirming(true)}
@@ -309,7 +359,11 @@ export default function AnalyticsPage({ user }: { user: User }) {
               className={'ana-status ' + (highCount > 0 ? 'ana-status-red' : 'ana-status-green')}
             >
               <i />
-              {highCount > 0 ? `${highCount} 个高负荷科室` : '全院负荷平稳'}
+              {highCount > 0
+                ? `${highCount} 个高负荷科室`
+                : clinic || !admin
+                  ? '本科室负荷平稳'
+                  : '全院负荷平稳'}
             </span>
           </div>
           {congestion.length > 0 ? (
@@ -319,7 +373,7 @@ export default function AnalyticsPage({ user }: { user: User }) {
               </div>
               <div
                 className="ana-heatmap"
-                style={{ "--units": congestion.length } as React.CSSProperties}
+                style={{ '--units': congestion.length } as React.CSSProperties}
                 role="img"
                 aria-label="各科室当前、未来一小时和两小时负荷热力图"
               >
@@ -446,7 +500,7 @@ export default function AnalyticsPage({ user }: { user: User }) {
               <p>按预计等待时间从高到低排列，负荷色带对应低、中、高拥堵等级</p>
             </div>
           </div>
-          <span className="ana-refresh-note">30 秒自动更新</span>
+          <span className="ana-refresh-note">10 秒自动更新</span>
         </div>
         {sortedCongestion.length > 0 ? (
           <div className="ana-department-grid">

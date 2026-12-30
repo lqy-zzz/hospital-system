@@ -32,4 +32,13 @@ public class DoctorSchedule {
 
     @TableField(exist = false)
     public String doctorOnDutyStatus;
+
+    @TableField(exist = false)
+    public boolean expired;
+
+    @TableField(exist = false)
+    public boolean dutyRequired;
+
+    @TableField(exist = false)
+    public String endTime;
 }

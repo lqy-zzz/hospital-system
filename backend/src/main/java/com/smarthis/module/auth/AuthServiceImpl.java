@@ -185,6 +185,8 @@ where doctor_id=? and work_date>=current_date and status in ('OPEN','FULL')
                     .update();
             requireNoVisit("doctor_id=?", id);
         } else if ("TECH".equals(user.role)) {
+            if (user.deptId != null)
+                com.smarthis.module.scheduling.ExamStaff.leave(db, user.deptId, id);
             require(
                     db.sql(
                                     "select id from exam_schedule_plan where technician_id=? and"
@@ -208,6 +210,13 @@ where id=? and role<>'ADMIN' and pending_review=0
 """)
                         .params("deleted-" + UUID.randomUUID(), REMOVED, id)
                         .update());
+        if ("PATIENT".equals(user.role)) {
+            db.sql(
+                            "delete from billing_record where patient_id in (select id from"
+                                    + " patient_profile where user_id=?)")
+                    .param(id)
+                    .update();
+        }
     }
 
     private void requireNoVisit(String condition, long id) {
