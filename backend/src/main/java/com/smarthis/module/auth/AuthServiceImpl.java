@@ -210,6 +210,13 @@ where id=? and role<>'ADMIN' and pending_review=0
 """)
                         .params("deleted-" + UUID.randomUUID(), REMOVED, id)
                         .update());
+        if ("PATIENT".equals(user.role)) {
+            db.sql(
+                            "delete from billing_record where patient_id in (select id from"
+                                    + " patient_profile where user_id=?)")
+                    .param(id)
+                    .update();
+        }
     }
 
     private void requireNoVisit(String condition, long id) {

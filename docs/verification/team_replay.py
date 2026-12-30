@@ -465,4 +465,20 @@ with sync_playwright() as w:
     login(recovery, members[1][2], new_password)
     assert not errors, errors
     print("已审核医生模拟短信重置和新密码登录通过")
+    # 此处只操作本脚本刚刚跑完诊疗流程的虚构患者，验证收费员已打开的页面同步清空。
+    click(cashier, "刷新账单")
+    expect(cashier.locator("main tbody tr").first).to_be_visible()
+    menu(admin, "系统管理")
+    click(admin.get_by_role("row").filter(has_text=members[0][2]), "删除账号")
+    expect(admin.locator("dialog[open]")).to_contain_text("账单将一并删除")
+    confirm.fill(members[0][2])
+    click(admin, "确认删除")
+    expect(admin.get_by_role("status")).to_contain_text("患者账单已同步删除")
+    cashier.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(cashier.locator("main")).to_contain_text("暂无收款记录")
+    expect(cashier.locator("main tbody tr")).to_have_count(0)
+    expect(cashier.locator("main")).to_contain_text("今日实收 ¥0.00")
+    cashier.screenshot(path=out / "deleted-billing.png",full_page=True)
+    assert not errors, errors
+    print("已删患者收费记录及今日实收同步清零通过")
     browser.close()

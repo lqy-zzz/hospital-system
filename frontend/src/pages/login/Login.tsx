@@ -4,6 +4,7 @@ import {
   Cross,
   Eye,
   EyeOff,
+  Info,
   KeyRound,
   LockKeyhole,
   MapPin,
@@ -153,17 +154,19 @@ export default function Login({ onLogin }: { onLogin: (user: User) => void }) {
           总院门诊部
         </div>
       </header>
+      <img className="hospital" src={campus} alt="深圳大学总医院门诊楼与院区入口实景" />
+      <a
+        className="campus-credit"
+        href="https://commons.wikimedia.org/wiki/File:深圳大学总医院2022.jpg"
+        title="深圳大学总医院 · Iswzo · CC BY-SA 4.0（查看图片来源与许可）"
+        aria-label="深圳大学总医院照片来源和许可，Iswzo，CC BY-SA 4.0"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        <Info size={16} />
+      </a>
       <div className="access-wrap">
         <div className="access-panel">
-          <a
-            className="campus"
-            href="https://commons.wikimedia.org/wiki/File:深圳大学总医院2022.jpg"
-            title="深圳大学总医院 · Iswzo · CC BY-SA 4.0（查看图片来源与许可）"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <img className="hospital" src={campus} alt="深圳大学总医院门诊楼与院区入口实景" />
-          </a>
           <form key={mode} className="access-form" onSubmit={submit}>
             <fieldset disabled={busy}>
               <div className="access-title">

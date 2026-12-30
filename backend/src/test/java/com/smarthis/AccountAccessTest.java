@@ -37,6 +37,10 @@ class AccountAccessTest extends IntegrationTest {
     }
 
     private JsonNode request(String token, String path, String body, int code) throws Exception {
+        // 回滚事务里各次请求必须重新读取前一步写入的账单。
+        if (org.springframework.transaction.support.TransactionSynchronizationManager
+                .isActualTransactionActive())
+            context.getBean(org.mybatis.spring.SqlSessionTemplate.class).clearCache();
         var url = "/api/v1" + path;
         var builder =
                 body == null ? get(url) : post(url).contentType("application/json").content(body);
@@ -276,6 +280,14 @@ class AccountAccessTest extends IntegrationTest {
         String booking = "{\"patientId\":" + profile + ",\"scheduleId\":1}";
         long reg = request(token, "/registrations", booking, 200).path("id").asLong();
         request(admin, path + "/delete", confirm, 409);
+        assertThat(
+                        db.sql(
+                                        "select count(*) from billing_record where patient_id=? and"
+                                            + " status='UNPAID'")
+                                .param(profile)
+                                .query(Integer.class)
+                                .single())
+                .isOne();
         request(admin, "/admin/users/2/delete", "{\"username\":\"dr_zhang\"}", 409);
         assertThat(
                         db.sql("select status from doctor_schedule where id=1")
@@ -299,12 +311,101 @@ class AccountAccessTest extends IntegrationTest {
                                 .params(reg, profile)
                                 .query(Long.class)
                                 .single())
-                .isEqualTo(1);
+                .isZero();
+        assertThat(
+                        db.sql("select count(*) from registration where id=? and patient_id=?")
+                                .params(reg, profile)
+                                .query(Long.class)
+                                .single())
+                .isOne();
         long newId = request(null, "/auth/signup", verifiedSignup(phone), 200).path("id").asLong();
         assertThat(newId).isNotEqualTo(id);
         request(null, SMS + "/reset", smsReset(phone, sms), 400);
         assertThat(request(null, "/auth/login", body, 200).path("patientId").asLong())
                 .isNotEqualTo(profile);
+    }
+
+    @Test
+    void patientRemovalClearsOnlyOwnBillsAndReconcilesOldDeletions() throws Exception {
+        var manager =
+                context.getBean(org.springframework.transaction.PlatformTransactionManager.class);
+        var tx =
+                manager.getTransaction(
+                        new org.springframework.transaction.support.DefaultTransactionDefinition());
+        try {
+            String admin = login("admin");
+            String phone = "13800000782";
+            var user =
+                    request(null, "/auth/signup", verifiedSignup(phone), 200).path("id").asLong();
+            long profile =
+                    db.sql("select id from patient_profile where user_id=?")
+                            .param(user)
+                            .query(Long.class)
+                            .single();
+            String insert =
+                    """
+insert into billing_record(bill_no,reg_id,patient_id,biz_type,biz_id,amount,status,paid_at)
+values(?,10001,?,?,10001,?, ?,current_timestamp)
+""";
+            db.sql(insert).params("stay-active", 1, "REG", 7, "PAID").update();
+            db.sql(
+                            "insert into patient_profile(patient_no,name,gender)"
+                                    + " values('WALK-IN','窗口档案','OTHER')")
+                    .update();
+            var walkIn =
+                    db.sql("select id from patient_profile where patient_no='WALK-IN'")
+                            .query(Long.class)
+                            .single();
+            db.sql(insert).params("stay-walkin", walkIn, "REG", 3, "PAID").update();
+            var baseline = request(admin, "/billing/records", null, 200);
+            var overview = request(admin, "/analytics/overview", null, 200).path("revenue");
+            var daily = request(admin, "/analytics/daily-revenue", null, 200);
+            db.sql(insert).params("remove-reg", profile, "REG", 15, "PAID").update();
+            db.sql(insert).params("remove-exam", profile, "EXAM", 83, "PAID").update();
+            db.sql(insert).params("remove-rx", profile, "RX", 5, "REFUNDED").update();
+            db.sql(
+                            "insert into"
+                                + " billing_record(bill_no,reg_id,patient_id,biz_type,biz_id,amount)"
+                                + " values('remove-unpaid',10001,?,'RX',10002,2)")
+                    .param(profile)
+                    .update();
+            var old = new com.smarthis.module.billing.DeletedPatientBills(db);
+            db.sql("update sys_user set enabled=0 where id=?").param(user).update();
+            old.reconcile();
+            assertThat(
+                            request(admin, "/billing/records", null, 200)
+                                    .path("todayTotal")
+                                    .decimalValue())
+                    .isEqualByComparingTo(
+                            baseline.path("todayTotal")
+                                    .decimalValue()
+                                    .add(new java.math.BigDecimal("98")));
+            db.sql("update sys_user set enabled=1 where id=?").param(user).update();
+            request(
+                    admin,
+                    "/admin/users/" + user + "/delete",
+                    "{\"username\":\"" + phone + "\"}",
+                    200);
+            assertThat(
+                            db.sql("select count(*) from billing_record where patient_id=?")
+                                    .param(profile)
+                                    .query(Integer.class)
+                                    .single())
+                    .isZero();
+            assertThat(request(admin, "/billing/records", null, 200).path("todayTotal"))
+                    .isEqualTo(baseline.path("todayTotal"));
+            assertThat(request(admin, "/analytics/overview", null, 200).path("revenue"))
+                    .isEqualTo(overview);
+            assertThat(request(admin, "/analytics/daily-revenue", null, 200)).isEqualTo(daily);
+            db.sql(insert).params("legacy", profile, "RX", 9, "PAID").update();
+            old.reconcile();
+            old.reconcile();
+            assertThat(request(admin, "/billing/records", null, 200).toString())
+                    .contains("stay-active", "stay-walkin")
+                    .doesNotContain("legacy", "remove-");
+        } finally {
+            manager.rollback(tx);
+        }
     }
 
     @Test
