@@ -28,6 +28,12 @@ public class PharmacyController {
         return Result.ok(service.save(input));
     }
 
+    @PostMapping("/drugs/{id}/assignment")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Result<?> assign(@PathVariable long id, @Valid @RequestBody PharmacyService.Assignment input) {
+        return Result.ok(service.assign(id, input));
+    }
+
     @GetMapping("/prescriptions/pending")
     @PreAuthorize("hasAnyRole('PHARMACIST','ADMIN')")
     public Result<?> pending() {

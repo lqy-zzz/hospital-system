@@ -33,7 +33,11 @@ const Chart = lazy(() => import('../pages/doctor/Chart'))
 const Analytics = lazy(() => import('../pages/analytics'))
 const Scheduling = lazy(() => import('../pages/scheduling'))
 const Audit = lazy(() => import('../pages/audit'))
+const Tech = lazy(() => import('../pages/Tech'))
+const Journey = lazy(() => import('../pages/Journey'))
+const Review = lazy(() => import('../pages/Review'))
 const menu = [
+  { path: '/tech', name: '医技工作台', icon: Stethoscope, page: Tech, roles: ['TECH'] },
   { path: '/queue', name: '门诊服务队列', icon: Stethoscope, page: Doctor, roles: ['DOCTOR'] },
   {
     path: '/registration',
@@ -41,6 +45,13 @@ const menu = [
     icon: CalendarDays,
     page: Registration,
     roles: ['ADMIN', 'PATIENT', 'CASHIER'],
+  },
+  {
+    path: '/journey',
+    name: '我的就诊',
+    icon: Stethoscope,
+    page: Journey,
+    roles: ['PATIENT'],
   },
   {
     path: '/patients',
@@ -54,7 +65,7 @@ const menu = [
     name: '检查调度',
     icon: Route,
     page: Scheduling,
-    roles: Object.keys(roles),
+    roles: Object.keys(roles).filter((r) => r !== 'TECH'),
   },
   {
     path: '/audit',
@@ -72,7 +83,7 @@ const menu = [
   },
   {
     path: '/pharmacy',
-    name: '西药房发药',
+    name: '药房发药',
     icon: Pill,
     page: Pharmacy,
     roles: ['ADMIN', 'PHARMACIST'],
@@ -124,11 +135,12 @@ export default function Shell({ user, logout }: { user: User; logout: () => void
       (m) =>
         m.path ===
         {
+          TECH: '/tech',
           PHARMACIST: '/pharmacy',
           ADMIN: '/analytics',
           PATIENT: '/registration',
           DOCTOR: '/queue',
-          CASHIER: '/registration',
+          CASHIER: '/billing',
         }[user.role],
     ) ?? visible[0]
   const active = visible.find((m) => m.path === path) ?? home
@@ -139,6 +151,7 @@ export default function Shell({ user, logout }: { user: User; logout: () => void
     ['ADMIN', 'DOCTOR'].includes(user.role) ||
     (user.role === 'PATIENT' && user.patientId === patientId)
   const inChart = !!patientId && allowed
+  const tech = user.role === 'TECH'
   const doctor = user.role === 'DOCTOR'
   function reload() {
     show('')
@@ -161,9 +174,13 @@ export default function Shell({ user, logout }: { user: User; logout: () => void
       get<typeof clinics>('/departments')
         .then((rows) => {
           if (request === revision) {
-            const active = rows.filter((r) => r.enabled && r.deptType === 'OUTPATIENT')
+            const active = rows.filter(
+              (r) =>
+                (r.enabled || ((doctor || tech) && r.id === me.deptId)) &&
+                r.deptType === (tech ? 'EXAM' : 'OUTPATIENT'),
+            )
             setClinics(active)
-            change(id => active.some(c => c.id === id) ? id : 0)
+            change((id) => (active.some((c) => c.id === id) ? id : 0))
           }
         })
         .catch(() => {
@@ -190,7 +207,11 @@ export default function Shell({ user, logout }: { user: User; logout: () => void
       onClick={() => go(m.path)}
     >
       <m.icon size={18} />
-      {m.path === '/patients' && user.role === 'PATIENT' ? '我的档案' : m.name}
+      {m.path === '/patients' && user.role === 'PATIENT'
+        ? '我的档案'
+        : m.path === '/billing' && user.role === 'PATIENT'
+          ? '我的缴费'
+          : m.name}
     </button>
   ))
   return (
@@ -202,11 +223,20 @@ export default function Shell({ user, logout }: { user: User; logout: () => void
         <button className="wordmark" onClick={() => go(home.path)}>
           <Cross size={21} strokeWidth={3} /> SmartHIS <span>智慧门诊</span>
         </button>
-        <button className="clinic" aria-label="切换院区与诊室" onClick={() => show('clinic')}>
-          <MapPin size={17} />
-          <span>总院门诊部 · {clinics.find((c) => c.id === clinic)?.name ?? '全部诊室'}</span>
-          <ChevronDown size={14} />
-        </button>
+        {doctor || tech ? (
+          <div className="clinic" aria-label="本人所属科室">
+            <MapPin size={17} />
+            <span>
+              总院门诊部 · {clinics.find((c) => c.id === me.deptId)?.name ?? '未分配科室'}
+            </span>
+          </div>
+        ) : (
+          <button className="clinic" aria-label="切换院区与诊室" onClick={() => show('clinic')}>
+            <MapPin size={17} />
+            <span>总院门诊部 · {clinics.find((c) => c.id === clinic)?.name ?? '全部诊室'}</span>
+            <ChevronDown size={14} />
+          </button>
+        )}
         <div className="grow" />
         {staff && (
           <>
@@ -268,7 +298,9 @@ export default function Shell({ user, logout }: { user: User; logout: () => void
               <Chart user={me} id={patientId} section={section} choose={choose} />
             ) : (
               <div className="content">
-                {path === '/patients/new' && staff ? (
+                {active.path === '/audit' && user.role === 'PHARMACIST' ? (
+                  <Review />
+                ) : path === '/patients/new' && staff ? (
                   <Patient user={user} creating />
                 ) : active.path === '/registration' ? (
                   <Registration key={clinic} clinic={clinic} user={me} />
@@ -300,7 +332,7 @@ export default function Shell({ user, logout }: { user: User; logout: () => void
               <div className="apps-grid">{nav}</div>
             </>
           )}
-          {popup === 'search' && <Finder cashier={user.role === 'CASHIER'} />}
+          {popup === 'search' && <Finder exact={doctor} cashier={user.role === 'CASHIER'} />}
           {popup === 'account' && (
             <>
               <h2>
@@ -318,7 +350,7 @@ export default function Shell({ user, logout }: { user: User; logout: () => void
               </button>
             </>
           )}
-          {popup === 'clinic' && (
+          {!doctor && !tech && popup === 'clinic' && (
             <>
               <h2>总院门诊部</h2>
               <p>选择当前工作诊室，医生队列仅显示本人排班。</p>

@@ -39,6 +39,10 @@ class WorkflowTest extends IntegrationTest {
     }
 
     private JsonNode request(String token, String path, String body, int code) throws Exception {
+        // 多请求共用回滚事务时，每次请求都从数据库读取上一步 JDBC 写入的新状态。
+        if (org.springframework.transaction.support.TransactionSynchronizationManager
+                .isActualTransactionActive())
+            context.getBean(org.mybatis.spring.SqlSessionTemplate.class).clearCache();
         var url = "/api/v1" + path;
         var builder =
                 body == null ? get(url) : post(url).contentType("application/json").content(body);
@@ -131,11 +135,22 @@ class WorkflowTest extends IntegrationTest {
         }
     }
 
+    private void pastVisit(long patientId) {
+        db.sql(
+                        """
+insert into registration(reg_no,patient_id,schedule_id,dept_id,doctor_id,queue_number,reg_fee,status)
+values (?, ?,2,1,2,1,15.00,'COMPLETED')
+""")
+                .params("past-" + patientId, patientId)
+                .update();
+    }
+
     @Test
     void updatingAllergiesChangesTheNextAudit() throws Exception {
         var doctor = login("dr_zhang");
         String profile = "{\"name\":\"联调患者\",\"gender\":\"OTHER\",\"allergyTags\":\"%s\"}";
         long id = request(doctor, "/patients", profile.formatted(""), 200).path("id").asLong();
+        pastVisit(id);
         String audit = "{\"patientId\":" + id + ",\"items\":[{\"drugId\":1,\"qty\":1}]}";
         String url = "/api/v1/patients/" + id;
         var blocked = request(doctor, "/analytics/overview", null, 200).path("blocked");
@@ -307,6 +322,7 @@ class WorkflowTest extends IntegrationTest {
                         {"name":"测试患者","gender":"OTHER","allergyTags":"其他， 青霉素类 "}
                         """,
                         200);
+        pastVisit(profile.path("id").asLong());
         var result =
                 request(
                         token,
@@ -497,12 +513,22 @@ class WorkflowTest extends IntegrationTest {
                         items + item.formatted(2, 1) + "," + item.formatted(7, 4) + "]}",
                         200);
         assertThat(warned.path("audit").path("status").asString()).isEqualTo("WARN");
-        assertThat(request(patient, "/billing/pending", null, 200).size()).isOne();
+        assertThat(request(patient, "/billing/pending", null, 200).size()).isZero();
         long insufficientId = warned.path("prescription").path("id").asLong();
         var approved = request(doctor, rx, items + item.formatted(7, 1) + "]}", 200);
         long approvedId = approved.path("prescription").path("id").asLong();
         assertThat(approvedId).isPositive().isNotEqualTo(insufficientId);
         assertThat(insufficientId).isPositive();
+        assertThat(approved.path("prescription").path("status").asString())
+                .isEqualTo("PENDING_REVIEW");
+        assertThat(request(patient, "/billing/pending", null, 200).size()).isZero();
+        for (long id : List.of(insufficientId, approvedId)) {
+            String review = "/pharmacy/reviews/" + id;
+            request(doctor, review, "{\"approve\":true}", 403);
+            request(pharmacist, review, "{\"approve\":true}", 200);
+            request(pharmacist, review, "{\"approve\":true}", 409);
+        }
+        staffRooms();
         var order =
                 request(
                         doctor,
@@ -599,5 +625,335 @@ class WorkflowTest extends IntegrationTest {
         assertThat(revenue.subtract(before.path("revenue").decimalValue()))
                 .isEqualByComparingTo("620.00");
         assertThat(request(admin, "/analytics/daily-revenue", null, 200).size()).isEqualTo(3);
+    }
+
+    @Test
+    void liveRouteExcludesSimulationOtherPatientsAndUnpaidWork() throws Exception {
+        var patient = login("patient1");
+        var admin = login("admin");
+        var mine = "/scheduling/my-route";
+        var queue = "/scheduling/queue";
+        request(patient, queue, null, 403);
+        request(admin, mine, null, 403);
+        staffRooms();
+        try {
+            db.sql(
+                            """
+insert into exam_order(id,order_no,reg_id,patient_id,doctor_id,total_amount,status)
+values(80001,'live-first',1,2,2,50,'SCHEDULED'),(80002,'live-mine',1,1,2,60,'SCHEDULED'),
+(80003,'live-unpaid',1,1,2,80,'PENDING_PAY')
+""")
+                    .update();
+            db.sql(
+                            """
+insert into exam_schedule_plan(id,exam_order_id,step_order,input_order,exam_code,exam_name,dept_id,floor_no,service_minutes)
+values (81001,80001,1,1,'CT_CHEST','前一位',5,1,12),
+(81002,80001,2,2,'CT_CHEST_1','前一位第二项',5,1,15),
+(81003,80002,2,1,'CT_CHEST','本次胸部检查',5,1,6),
+(81004,80002,1,2,'ECG','本次心电图',6,2,5),
+(81005,80003,1,1,'US_ABD','未缴费',4,3,10)
+""")
+                    .update();
+            db.sql(
+                            """
+insert into billing_record(bill_no,reg_id,patient_id,biz_type,biz_id,amount,status,paid_at)
+values ('live-first',1,2,'EXAM',80001,50,'PAID','2026-10-01 08:00:00'),
+('live-mine',1,1,'EXAM',80002,60,'PAID','2026-10-01 08:01:00')
+""")
+                    .update();
+            var data = request(patient, mine, null, 200);
+            assertThat(data.toString()).doesNotContain("前一位", "未缴费");
+            var plan = data.path("plan");
+            assertThat(plan.path("naiveSteps").get(0).path("queueAhead").asInt()).isOne();
+            assertThat(plan.path("naiveSteps").get(0).path("waitMinutes").asInt()).isEqualTo(27);
+            assertThat(plan.path("steps").get(0).path("examCode").asString()).isEqualTo("ECG");
+            assertThat(plan.path("savedMinutes").asInt()).isPositive();
+            request(admin, queue, null, 200);
+            request(patient, queue + "/81003/complete", "{\"text\":\"实训检查报告\"}", 403);
+            request(admin, queue + "/81005/complete", "{\"text\":\"实训检查报告\"}", 404);
+            request(admin, queue + "/81001/complete", "{\"text\":\"实训检查报告\"}", 200);
+            request(admin, queue + "/81001/complete", "{\"text\":\"实训检查报告\"}", 404);
+            request(admin, queue + "/81002/complete", "{\"text\":\"实训检查报告\"}", 200);
+            assertThat(
+                            request(patient, mine, null, 200)
+                                    .path("plan")
+                                    .path("naiveSteps")
+                                    .get(0)
+                                    .path("queueAhead")
+                                    .asInt())
+                    .isZero();
+            request(admin, queue + "/81003/complete", "{\"text\":\"实训检查报告\"}", 409);
+            request(admin, queue + "/81004/complete", "{\"text\":\"实训检查报告\"}", 200);
+            request(admin, queue + "/81003/complete", "{\"text\":\"实训检查报告\"}", 200);
+            assertThat(
+                            db.sql("select status from exam_order where id=80002")
+                                    .query(String.class)
+                                    .single())
+                    .isEqualTo("DONE");
+        } finally {
+            db.sql("delete from billing_record where bill_no in ('live-first','live-mine')")
+                    .update();
+            db.sql("delete from exam_schedule_plan where exam_order_id between 80001 and 80003")
+                    .update();
+            db.sql("delete from exam_order where id between 80001 and 80003").update();
+        }
+    }
+
+    @Test
+    void catalogManagementRestrictsEditsAndRejectsCycles() throws Exception {
+        var admin = login("admin");
+        var patient = login("patient1");
+        String catalog = "/admin/exams";
+        request(patient, catalog, null, 403);
+        var list = request(admin, catalog, null, 200).path("items");
+        assertThat(list.size()).isEqualTo(60);
+        var groups = new java.util.HashSet<String>();
+        for (var exam : list) groups.add(exam.path("category").asString());
+        assertThat(groups).hasSize(9);
+        String body =
+                """
+                {"name":"临时项目","examCode":"TEMP_EXAM","category":"专科检查","deptId":3,
+                "price":23,"durationMinutes":8,"prepMinutes":2,"requiresFasting":false,
+                "enabled":true,"prerequisites":[]}
+                """
+                        .strip();
+        request(login("dr_zhang"), catalog, body, 403);
+        request(admin, catalog, body.replace("\"deptId\":3", "\"deptId\":1"), 400);
+        try {
+            var newItem = request(admin, catalog, body, 200);
+            request(admin, catalog, body, 409);
+            String edit = "{\"id\":" + newItem.path("id").asLong() + "," + body.substring(1);
+            request(
+                    admin,
+                    catalog,
+                    edit.replace(
+                            "[]",
+                            "[{\"beforeExamCode\":\"TEMP_EXAM\",\"minGapMinutes\":0,\"reason\":\"循环\"}]"),
+                    400);
+            request(admin, catalog, edit.replace("true", "false"), 200);
+            assertThat(request(patient, "/scheduling/exam-items", null, 200).toString())
+                    .doesNotContain("TEMP_EXAM");
+            request(admin, catalog, edit, 200);
+            assertThat(request(patient, "/scheduling/exam-items", null, 200).toString())
+                    .contains("TEMP_EXAM");
+        } finally {
+            db.sql("delete from exam_item where exam_code='TEMP_EXAM'").update();
+        }
+    }
+
+    private void staffRooms() {
+        db.sql("""
+                insert into sys_user(username,password_hash,real_name,role,dept_id,on_duty_status)
+                select concat('fixture-tech-',d.id),'!','测试值班','TECH',d.id,'ON_DUTY'
+                from department d where d.dept_type='EXAM' and not exists (
+                    select 1 from sys_user u where u.username=concat('fixture-tech-',d.id))
+                """).update();
+    }
+
+    private String technician(String phone, int dept) throws Exception {
+        var secret = java.util.UUID.randomUUID().toString();
+        var data =
+                json.writeValueAsString(
+                        java.util.Map.of(
+                                "phone",
+                                phone,
+                                "password",
+                                secret,
+                                "realName",
+                                "联测医技",
+                                "role",
+                                "TECH"));
+        var id = request(null, "/auth/signup", data, 200).path("id").asLong();
+        String path = "/admin/users/" + id + "/review";
+        request(login("admin"), path, "{\"approve\":true,\"deptId\":1}", 400);
+        request(login("admin"), path, "{\"approve\":true,\"deptId\":" + dept + "}", 200);
+        return request(
+                        null,
+                        "/auth/login",
+                        json.writeValueAsString(
+                                java.util.Map.of("username", phone, "password", secret)),
+                        200)
+                .path("token")
+                .asString();
+    }
+
+    @Test
+    void paidRoomReportsReturnVisitAndReviewedReplacement() throws Exception {
+        // 在独立的回滚事务内走完整链路，避免污染原有统计和库存测试。
+        var manager =
+                context.getBean(org.springframework.transaction.PlatformTransactionManager.class);
+        var tx =
+                manager.getTransaction(
+                        new org.springframework.transaction.support.DefaultTransactionDefinition());
+        try {
+            var tech = technician("13900000851", 5);
+            var other = technician("13900000852", 6);
+            var patient = login("patient1");
+            var doctor = login("dr_zhang");
+            var pharm = login("pharm1");
+            var queue = "/scheduling/tech/queue";
+            var journey = "/scheduling/journey";
+            var reviews = "/pharmacy/reviews";
+            String payment = "{\"payMethod\":\"MOCK_CASH\"}";
+            request(tech, "/patients/1", null, 403);
+            request(tech, journey, null, 403);
+            request(patient, queue, null, 403);
+            request(tech, reviews, null, 403);
+            var reg =
+                    request(patient, "/registrations", "{\"patientId\":1,\"scheduleId\":1}", 200)
+                            .path("id")
+                            .asLong();
+            var visit = "/doctor/registrations/" + reg;
+            var bill = request(patient, "/billing/pending", null, 200).get(0).path("id").asLong();
+            request(patient, "/billing/" + bill + "/pay", payment, 200);
+            request(doctor, visit + "/call", "{}", 200);
+            var header = "{\"regId\":" + reg + ",";
+            var items = "\"items\":[{\"drugId\":7,\"qty\":1,\"dosageUsage\":\"示例\"}]}";
+            db.sql("update sys_user set on_duty_status='OFF_DUTY' where username like 'fixture-tech-%'").update();
+            assertThat(request(tech, "/scheduling/tech/duty", null, 200).asBoolean()).isFalse();
+            request(doctor, "/doctor/exam-orders", header + "\"examCodes\":[\"CT_CHEST\"]}", 409);
+            request(tech, "/scheduling/tech/duty", "{\"onDuty\":true}", 200);
+            request(other, "/scheduling/tech/duty", "{\"onDuty\":true}", 200);
+            for (String code : List.of("CT_CHEST", "ECG"))
+                request(
+                        doctor,
+                        "/doctor/exam-orders",
+                        header + "\"examCodes\":[\"" + code + "\"]}",
+                        200);
+            request(doctor, "/doctor/prescriptions", header + items, 409);
+            assertThat(request(doctor, visit + "/finish", "{}", 200).path("status").asString())
+                    .isEqualTo("WAIT_EXAM");
+            var progress = request(patient, journey, null, 200);
+            assertThat(progress.path("visits").get(0).path("paidTotal").decimalValue()).isPositive();
+            var firstExam = progress.path("exams").get(0);
+            assertThat(firstExam.path("price").decimalValue()).isPositive();
+            db.sql("update exam_item set price=price+1 where exam_code='CT_CHEST'").update();
+            assertThat(request(patient, journey, null, 200).path("exams").get(0).path("price"))
+                    .isEqualTo(firstExam.path("price"));
+            assertThat(request(tech, queue, null, 200).size()).isZero();
+            for (var b : request(patient, "/billing/pending", null, 200))
+                request(patient, "/billing/" + b.path("id").asLong() + "/pay", payment, 200);
+            var ticket = request(tech, queue, null, 200).get(0);
+            assertThat(ticket.path("examName").asString()).contains("CT");
+            assertThat(request(other, queue, null, 200).size()).isOne();
+            var step = "/scheduling/tech/" + ticket.path("id").asLong();
+            String report = "{\"text\":\"实训报告已签发\"}";
+            request(other, step + "/call", "{}", 403);
+            request(tech, step + "/report", report, 409);
+            request(tech, "/scheduling/tech/duty", "{\"onDuty\":false}", 200);
+            request(patient, "/scheduling/my-route", null, 409);
+            request(tech, step + "/call", "{}", 403);
+            request(tech, "/scheduling/tech/duty", "{\"onDuty\":true}", 200);
+            request(tech, step + "/call", "{}", 200);
+            request(tech, step + "/call", "{}", 409);
+            request(tech, step + "/report", "{\"text\":\" \"}", 400);
+            request(tech, step + "/report", report, 200);
+            request(tech, step + "/report", report, 404);
+            assertThat(
+                            request(patient, journey, null, 200)
+                                    .path("exams")
+                                    .get(0)
+                                    .path("reportText")
+                                    .asString())
+                    .isEqualTo("实训报告已签发");
+            request(doctor, visit + "/call", "{}", 409);
+            step =
+                    "/scheduling/tech/"
+                            + request(other, queue, null, 200).get(0).path("id").asLong();
+            request(other, step + "/call", "{}", 200);
+            request(other, step + "/report", report, 200);
+            assertThat(request(doctor, "/doctor/queue", null, 200).get(0).path("status").asString())
+                    .isEqualTo("RETURN_WAIT");
+            request(login("dr_li"), visit + "/call", "{}", 409);
+            request(doctor, visit + "/call", "{}", 200);
+            var rx =
+                    request(doctor, "/doctor/prescriptions", header + items, 200)
+                            .path("prescription")
+                            .path("id")
+                            .asLong();
+            assertThat(request(doctor, "/patients/1/medications", null, 200).toString())
+                    .contains("布洛芬");
+            request(doctor, visit + "/finish", "{}", 200);
+            assertThat(request(pharm, reviews, null, 200).get(0).path("items").size()).isOne();
+            request(login("admin"), "/admin/users/6/delete", "{\"username\":\"patient1\"}", 409);
+            request(pharm, "/pharmacy/prescriptions/" + rx + "/dispense", "{}", 409);
+            request(pharm, reviews + "/" + rx, "{\"approve\":false}", 400);
+            request(pharm, reviews + "/" + rx, "{\"approve\":false,\"reason\":\"请核对用法\"}", 200);
+            request(doctor, visit + "/call", "{}", 200);
+            request(doctor, visit + "/finish", "{}", 409);
+            assertThat(
+                            request(doctor, reviews + "/returned/" + reg, null, 200)
+                                    .get(0)
+                                    .path("prescription")
+                                    .path("reviewNote")
+                                    .asString())
+                    .isEqualTo("请核对用法");
+            String replacement = header + "\"replacesId\":" + rx + "," + items;
+            var revised =
+                    request(doctor, "/doctor/prescriptions", replacement, 200)
+                            .path("prescription")
+                            .path("id")
+                            .asLong();
+            request(doctor, "/doctor/prescriptions", replacement, 409);
+            request(doctor, visit + "/finish", "{}", 200);
+            assertThat(request(patient, "/billing/pending", null, 200).size()).isZero();
+            request(pharm, reviews + "/" + revised, "{\"approve\":true}", 200);
+            assertThat(request(patient, "/billing/pending", null, 200).size()).isOne();
+        } finally {
+            manager.rollback(tx);
+        }
+    }
+
+    @Test
+    void mixedPrescriptionSeparatesPharmacyQueuesAndStock() throws Exception {
+        var manager = context.getBean(org.springframework.transaction.PlatformTransactionManager.class);
+        var tx = manager.getTransaction(new org.springframework.transaction.support.DefaultTransactionDefinition());
+        try {
+            var admin = login("admin");
+            var doctor = login("dr_zhang");
+            var west = login("pharm1");
+            var patient = login("patient1");
+            long clinic = db.sql("select id from department where code='TCM'").query(Long.class).single();
+            long pharmacy = db.sql("select id from department where code='TCM_PHARMACY'").query(Long.class).single();
+            db.sql("update sys_user set dept_id=? where id=2").param(clinic).update();
+            db.sql("update doctor_schedule set dept_id=? where id=1").param(clinic).update();
+            db.sql("""
+                    insert into sys_user(username,password_hash,real_name,role,dept_id)
+                    select 'fixture-tcm-reviewer',password_hash,'测试中药师','PHARMACIST',? from sys_user where id=5
+                    """).param(pharmacy).update();
+            var tcm = login("fixture-tcm-reviewer");
+            long drug = request(tcm, "/pharmacy/drugs", """
+                    {"drugCode":"TCM-FIXTURE","name":"中药测试项","category":"实训","spec":"示例",
+                    "unit":"包","price":5,"maxSingleDose":3,"stockQty":10,"safetyStock":2}
+                    """, 200).path("id").asLong();
+            assertThat(request(west, "/pharmacy/drugs", null, 200).toString()).doesNotContain("TCM-FIXTURE");
+            request(west, "/pharmacy/drugs", "{\"id\":" + drug + ",\"stockQty\":1}", 403);
+            long reg = request(patient, "/registrations", "{\"patientId\":1,\"scheduleId\":1}", 200).path("id").asLong();
+            var payment = "{\"payMethod\":\"MOCK_CASH\"}";
+            long bill = request(patient, "/billing/pending", null, 200).get(0).path("id").asLong();
+            request(patient, "/billing/" + bill + "/pay", payment, 200);
+            request(doctor, "/doctor/registrations/" + reg + "/call", "{}", 200);
+            var issued = request(doctor, "/doctor/prescriptions", """
+                    {"regId":%d,"items":[{"drugId":2,"qty":1,"dosageUsage":"示例"},
+                    {"drugId":%d,"qty":2,"dosageUsage":"示例"}]}
+                    """.formatted(reg, drug), 200).path("prescriptions");
+            assertThat(issued.size()).isEqualTo(2);
+            assertThat(issued.get(0).path("pharmacyType").asString()).isEqualTo("WEST");
+            assertThat(issued.get(1).path("pharmacyType").asString()).isEqualTo("TCM");
+            long westRx = issued.get(0).path("id").asLong(), tcmRx = issued.get(1).path("id").asLong();
+            String reviews = "/pharmacy/reviews";
+            assertThat(request(west, reviews, null, 200).get(0).path("prescription").path("id").asLong()).isEqualTo(westRx);
+            assertThat(request(tcm, reviews, null, 200).get(0).path("prescription").path("id").asLong()).isEqualTo(tcmRx);
+            request(west, reviews + "/" + tcmRx, "{\"approve\":true}", 403);
+            request(admin, "/pharmacy/drugs/" + drug + "/assignment", "{\"pharmacyType\":\"WEST\"}", 409);
+            request(tcm, reviews + "/" + tcmRx, "{\"approve\":true}", 200);
+            bill = request(patient, "/billing/pending", null, 200).get(0).path("id").asLong();
+            request(patient, "/billing/" + bill + "/pay", payment, 200);
+            request(west, "/pharmacy/prescriptions/" + tcmRx + "/dispense", "{}", 409);
+            request(tcm, "/pharmacy/prescriptions/" + tcmRx + "/dispense", "{}", 200);
+            assertThat(db.sql("select stock_qty from drug where id=?").param(drug).query(Integer.class).single()).isEqualTo(8);
+        } finally {
+            manager.rollback(tx);
+        }
     }
 }

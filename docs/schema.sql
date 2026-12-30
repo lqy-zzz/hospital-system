@@ -17,7 +17,7 @@ CREATE TABLE sys_user (
     username        VARCHAR(50)  NOT NULL UNIQUE COMMENT '登录账号',
     password_hash   VARCHAR(100) NOT NULL COMMENT 'BCrypt 密码哈希',
     real_name       VARCHAR(50)  NOT NULL COMMENT '真实姓名',
-    role            VARCHAR(20)  NOT NULL COMMENT 'ADMIN/DOCTOR/CASHIER/PHARMACIST/PATIENT',
+    role            VARCHAR(20)  NOT NULL COMMENT 'ADMIN/DOCTOR/CASHIER/PHARMACIST/TECH/PATIENT',
     phone           VARCHAR(20)           COMMENT '联系电话',
     dept_id         BIGINT                COMMENT '所属科室（医生/药房关联）',
     on_duty_status  VARCHAR(20)  NOT NULL DEFAULT 'OFF_DUTY' COMMENT '医生打卡状态: ON_DUTY/PAUSED/OFF_DUTY',
@@ -96,7 +96,7 @@ CREATE TABLE doctor_schedule (
 
 -- ----------------------------------------------------------------------------
 -- 5. registration — 门诊挂号记录
--- status: WAITING(待叫号) | IN_CONSULT(接诊中) | COMPLETED(已诊毕) | CANCELLED(已退号)
+-- status: WAITING(待叫号) | IN_CONSULT(接诊中) | WAIT_EXAM(待检查) | RETURN_WAIT(待复诊) | COMPLETED(已诊毕) | CANCELLED(已退号)
 -- ----------------------------------------------------------------------------
 DROP TABLE IF EXISTS registration;
 CREATE TABLE registration (
@@ -144,6 +144,7 @@ DROP TABLE IF EXISTS drug;
 CREATE TABLE drug (
     id              BIGINT        NOT NULL AUTO_INCREMENT PRIMARY KEY,
     drug_code       VARCHAR(32)   NOT NULL UNIQUE COMMENT '药品编码',
+    pharmacy_type   VARCHAR(8) NOT NULL DEFAULT 'WEST',
     name            VARCHAR(100)  NOT NULL COMMENT '药品名称',
     category        VARCHAR(50)   NOT NULL COMMENT '药理分类（如 青霉素类/头孢类/抗凝药）',
     spec            VARCHAR(80)   NOT NULL COMMENT '规格（如 0.5g*24粒/盒）',
@@ -179,18 +180,23 @@ CREATE TABLE drug_audit_rule (
 
 -- ----------------------------------------------------------------------------
 -- 9. prescription & prescription_item — 电子处方主表与明细
--- status: AUDIT_BLOCKED | PENDING_PAY | PAID | DISPENSED | CANCELLED
+-- status: AUDIT_BLOCKED | PENDING_REVIEW | RETURNED | REPLACED | PENDING_PAY | PAID | DISPENSED | CANCELLED
 -- ----------------------------------------------------------------------------
 DROP TABLE IF EXISTS prescription;
 CREATE TABLE prescription (
     id              BIGINT        NOT NULL AUTO_INCREMENT PRIMARY KEY,
     rx_no           VARCHAR(32)   NOT NULL UNIQUE COMMENT '处方号',
+    pharmacy_type   VARCHAR(8) NOT NULL DEFAULT 'WEST',
     reg_id          BIGINT        NOT NULL,
     patient_id      BIGINT        NOT NULL,
     doctor_id       BIGINT        NOT NULL,
     total_amount    DECIMAL(10,2) NOT NULL DEFAULT 0.00,
     audit_status    VARCHAR(20)   NOT NULL DEFAULT 'PASS' COMMENT 'PASS/WARN/BLOCK',
     audit_summary   VARCHAR(1000)          COMMENT '前置审方结果 JSON 或摘要',
+    reviewed_by         BIGINT,
+    reviewed_at         DATETIME,
+    review_note         VARCHAR(500),
+    replaces_id         BIGINT,
     status          VARCHAR(20)   NOT NULL DEFAULT 'PENDING_PAY',
     dispensed_by    BIGINT                 COMMENT '发药药师 sys_user.id',
     dispensed_at    DATETIME               COMMENT '发药时间',
@@ -219,6 +225,7 @@ CREATE TABLE prescription_item (
 DROP TABLE IF EXISTS exam_item;
 CREATE TABLE exam_item (
     id                  BIGINT        NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    category            VARCHAR(32)   NOT NULL DEFAULT '其他检查',
     exam_code           VARCHAR(32)   NOT NULL UNIQUE COMMENT '检查编码，如 BLOOD_FAST/US_ABD/CT_CHEST/ECG',
     name                VARCHAR(80)   NOT NULL,
     dept_id             BIGINT        NOT NULL COMMENT '所属检查科室 department.id',
@@ -268,8 +275,14 @@ DROP TABLE IF EXISTS exam_schedule_plan;
 CREATE TABLE exam_schedule_plan (
     id                  BIGINT      NOT NULL AUTO_INCREMENT PRIMARY KEY,
     exam_order_id       BIGINT      NOT NULL,
+    input_order         INT         COMMENT '医生原始勾选顺序',
+    finished_at         DATETIME    COMMENT '检查完成时间',
+    technician_id       BIGINT,
+    called_at           DATETIME,
+    report_text         VARCHAR(2000),
     step_order          INT         NOT NULL COMMENT '推荐执行顺序 1,2,3...',
     exam_code           VARCHAR(32) NOT NULL,
+    order_price     DECIMAL(10,2),
     exam_name           VARCHAR(80) NOT NULL,
     dept_id             BIGINT      NOT NULL,
     floor_no            INT         NOT NULL,

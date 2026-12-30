@@ -6,11 +6,13 @@ import {
   post,
   type Drug,
   type Catalog,
+  type User,
   type Audit,
   type AuditHit,
   type Item,
 } from '../../api'
 import { cases, hasDemoCases } from '../audit'
+import { useFlow } from '../flow'
 import type { Context } from './Assist'
 type Line = Item & { dosageUsage: string }
 function Hits({ hits }: { hits: AuditHit[] }) {
@@ -31,9 +33,17 @@ export function Orders({
   current,
   refresh,
   preview = false,
-}: Context & { preview?: boolean }) {
+  waitingForReports = false,
+}: Context & { preview?: boolean; waitingForReports?: boolean }) {
+  const returned = useFlow<
+    { prescription: { id: number; rxNo: string; reviewNote: string }; items: Line[] }[]
+  >(!preview && current ? '/pharmacy/reviews/returned/' + current.id : null)
+  const [replacesId, replace] = useState<number>()
   const [drugs, setDrugs] = useState<(Drug & { stockQty: number; price: number })[]>([]),
     [catalog, setCatalog] = useState<Catalog>()
+  const [dept, setDept] = useState('')
+  const [term, search] = useState('')
+  const [group, choose] = useState('')
   const [lines, setLines] = useState<Line[]>([]),
     [codes, setCodes] = useState<string[]>([]),
     [audit, report] = useState<Audit>()
@@ -52,11 +62,41 @@ export function Orders({
         setLoaded(true)
       })
       .catch((e) => fail(e.message))
+    if (!preview) {
+      Promise.all([get<User>('/auth/me'), get<{ id: number; code: string }[]>('/departments')])
+        .then(([user, units]) => setDept(units.find((d) => d.id === user.deptId)?.code ?? ''))
+        .catch(() => setDept(''))
+    }
     if (!preview)
       get<Catalog>('/scheduling/exam-items')
         .then(setCatalog)
         .catch((e) => fail(e.message))
   }, [preview])
+  const common: Record<string, string[]> = {
+    INTERNAL: ['CT_CHEST', 'XR_CHEST', 'SPEC_1'],
+    CARDIO: ['ECG', 'US_ABD_1', 'ECG_1', 'ECG_2'],
+    GASTRO: ['US_ABD', 'END_1', 'END_2'],
+    NEURO: ['MRI_HEAD', 'CT_CHEST_1', 'ECG'],
+    ORTHO: ['XR_CHEST_1', 'XR_CHEST_2', 'MRI_HEAD_3'],
+    EYE: ['SPEC_2', 'SPEC_3', 'SPEC_4'],
+    ENT: ['SPEC_6', 'SPEC_7', 'END_3'],
+    UROLOGY: ['LAB_1', 'US_ABD_4'],
+    OBGYN: ['US_ABD_7', 'BLOOD_FAST_1'],
+    DENTAL: ['BLOOD_FAST_1', 'BLOOD_FAST_8'],
+    DERM: ['US_ABD_8', 'BLOOD_FAST_1'],
+    SURGERY: ['BLOOD_FAST_8', 'US_ABD', 'ECG'],
+    PEDIATRICS: ['BLOOD_FAST_1', 'LAB_1', 'LAB_4'],
+    EMERGENCY: ['ECG', 'BLOOD_FAST_1', 'XR_CHEST'],
+  }
+  const favorites = common[dept] ?? ['BLOOD_FAST_1', 'LAB_1', 'ECG']
+  const options = (catalog?.items ?? [])
+    .filter(
+      (i) =>
+        (!group || group === i.category) &&
+        (i.name + i.examCode).toUpperCase().includes(term.trim().toUpperCase()),
+    )
+    .sort((a, b) => Number(favorites.includes(b.examCode)) - Number(favorites.includes(a.examCode)))
+  const picked = codes.map((code) => catalog?.items.find((i) => i.examCode === code))
   function edit(next: Line[]) {
     setLines(next)
     report(undefined)
@@ -82,13 +122,16 @@ export function Orders({
           }),
         )
       else if (kind === 'rx' && regId) {
-        const result = await post<{ audit: Audit; prescription: { rxNo: string } }>(
+        const result = await post<{ audit: Audit; prescriptions: { rxNo: string; pharmacyType: 'WEST' | 'TCM' }[] }>(
           '/doctor/prescriptions',
-          { regId, items: lines },
+          { regId, items: lines, replacesId },
         )
         setLines([])
+        replace(undefined)
+        returned.refresh()
         report(result.audit)
-        show('处方已开具，待缴费　' + result.prescription.rxNo)
+        show('处方已开具，待药师审方　' + result.prescriptions.map((rx) =>
+          (rx.pharmacyType === 'TCM' ? '中药房 ' : '西药房 ') + rx.rxNo).join('、'))
         refresh()
       } else if (kind === 'exam' && regId) {
         const order = await post<{
@@ -124,8 +167,58 @@ export function Orders({
   if (!preview && !current) return <p>请先叫号接诊此患者，再提交医嘱。</p>
   return (
     <>
-      <fieldset disabled={busy}>
-        <h3>{preview ? '处方预检' : '西药处方'}</h3>
+      <fieldset disabled={busy || returned.busy}>
+        {!preview &&
+          returned.data?.map(({ prescription: p, items }) => (
+            <div key={p.id} className="rowline break-all space-y-2">
+              <b className="caution">药师退回 · {p.rxNo}</b>
+              <p>{p.reviewNote}</p>
+              <p>
+                {items
+                  .map((i) => drugs.find((d) => d.id === i.drugId)?.name + ' × ' + i.qty)
+                  .join('、')}
+              </p>
+              <div className="actions">
+                <button
+                  className="outline-btn"
+                  disabled={replacesId === p.id}
+                  onClick={() => {
+                    if (!lines.length || confirm('载入原处方将覆盖当前草稿，是否继续？')) {
+                      replace(p.id)
+                      edit(
+                        items.map(({ drugId, qty, dosageUsage }) => ({ drugId, qty, dosageUsage })),
+                      )
+                    }
+                  }}
+                >
+                  {replacesId === p.id ? '正在修改' : '修改重开'}
+                </button>
+                <button
+                  className="textlink"
+                  onClick={async () => {
+                    if (
+                      confirm('确认撤销这张退回处方？') &&
+                      (await returned.submit(
+                        '/pharmacy/reviews/returned/' + current?.id + '/' + p.id + '/cancel',
+                        {},
+                        '处方已撤销',
+                      ))
+                    ) {
+                      if (replacesId === p.id) {
+                        replace(undefined)
+                        edit([])
+                      }
+                      refresh()
+                    }
+                  }}
+                >
+                  撤销处方
+                </button>
+              </div>
+            </div>
+          ))}
+        {!preview && returned.error && <p role="alert">{returned.error}</p>}
+        <h3>{preview ? '处方预检' : '药品处方'}</h3>
         {loaded && !drugs.length && <p className="hint">暂无药品，请联系药房维护药品目录。</p>}
         {preview && demo && (
           <>
@@ -180,7 +273,7 @@ export function Orders({
                 </button>
               </div>
               <small>
-                {drug?.spec}　库存 {drug?.stockQty}　单价 ¥{drug?.price.toFixed(2)}
+                {drug?.spec}　{drug?.pharmacyType === 'TCM' ? '中药房' : '西药房'}　库存 {drug?.stockQty}　单价 ¥{drug?.price.toFixed(2)}
               </small>
               {!preview && (
                 <input
@@ -209,13 +302,16 @@ export function Orders({
           {!preview && (
             <button
               className="solid"
-              disabled={!valid || lines.some((l) => !l.dosageUsage.trim())}
+              disabled={waitingForReports || !valid || lines.some((l) => !l.dosageUsage.trim())}
               onClick={() => submit('rx')}
             >
-              提交处方
+              {replacesId ? '重新提交处方' : '提交处方'}
             </button>
           )}
         </div>
+        {waitingForReports && (
+          <p className="hint">当前有未完成检查。请点击「转入检查」，报告齐全后复诊开方。</p>
+        )}
         {audit && (
           <div className="rowline">
             <b>
@@ -227,23 +323,71 @@ export function Orders({
         {!preview && (
           <>
             <h3>检查申请</h3>
-            {catalog?.items.map((item) => (
-              <label key={item.examCode} className="check">
-                <input
-                  type="checkbox"
-                  checked={codes.includes(item.examCode)}
-                  onChange={(e) =>
-                    setCodes(
-                      e.target.checked
-                        ? [...codes, item.examCode]
-                        : codes.filter((c) => c !== item.examCode),
-                    )
-                  }
-                />
-                {item.name}
-                <small className="ml-auto">{item.durationMinutes} 分钟</small>
-              </label>
-            ))}
+            <div className="grid gap-2">
+              <input
+                className="entry"
+                placeholder="搜索检查名称或编码"
+                value={term}
+                onChange={(e) => search(e.target.value)}
+              />
+              <select
+                className="entry"
+                aria-label="检查分类"
+                value={group}
+                onChange={(e) => choose(e.target.value)}
+              >
+                <option value="">全部检查 · 本科常用优先</option>
+                {[...new Set(catalog?.items.map((i) => i.category))].map((g) => (
+                  <option key={g}>{g}</option>
+                ))}
+              </select>
+              <div className="max-h-64 overflow-y-auto">
+                {!options.length && <p className="hint">暂无匹配的检查项目</p>}
+                {options.map((item) => (
+                  <label key={item.examCode} className="check">
+                    <input
+                      type="checkbox"
+                      checked={codes.includes(item.examCode)}
+                      onChange={(e) =>
+                        setCodes(
+                          e.target.checked
+                            ? [...codes, item.examCode]
+                            : codes.filter((c) => c !== item.examCode),
+                        )
+                      }
+                    />
+                    <span>
+                      {item.name}{' '}
+                      {favorites.includes(item.examCode) && (
+                        <small className="text-teal-800">本科常用</small>
+                      )}
+                      <small className="block">
+                        {catalog?.departments.find((r) => r.id === item.deptId)?.name} ·{' '}
+                        {item.durationMinutes} 分钟{item.requiresFasting ? ' · 空腹' : ''}
+                      </small>
+                    </span>
+                    <small className="ml-auto">¥{item.price.toFixed(2)}</small>
+                  </label>
+                ))}
+              </div>
+              <b>
+                已选 {codes.length} 项　合计 ¥
+                {picked.reduce((sum, i) => sum + (i?.price ?? 0), 0).toFixed(2)}
+              </b>
+              {picked.map(
+                (i, index) =>
+                  i && (
+                    <button
+                      key={i.examCode}
+                      type="button"
+                      className="textlink text-left"
+                      onClick={() => setCodes(codes.filter((c) => c !== i.examCode))}
+                    >
+                      {index + 1}. {i.name}　移除
+                    </button>
+                  ),
+              )}
+            </div>
             <button className="solid" disabled={!codes.length} onClick={() => submit('exam')}>
               提交检查并规划路线
             </button>

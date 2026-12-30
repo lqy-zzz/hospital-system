@@ -76,11 +76,23 @@ public class SecurityConfig {
                                                 "/api/v1/health")
                                         .permitAll()
                                         .requestMatchers("/api/v1/audit/**")
-                                        .hasAnyRole("DOCTOR", "PHARMACIST", "ADMIN")
+                                        .hasAnyRole("DOCTOR", "ADMIN")
                                         .requestMatchers("/api/v1/doctor/**")
                                         .hasRole("DOCTOR")
                                         .requestMatchers("/api/v1/admin/**", "/api/v1/demo/**")
                                         .hasRole("ADMIN")
+                                        .requestMatchers(
+                                                "/api/v1/auth/me",
+                                                "/api/v1/departments",
+                                                "/api/v1/scheduling/tech/**")
+                                        .authenticated()
+                                        .requestMatchers("/api/v1/**")
+                                        .hasAnyRole(
+                                                "PATIENT",
+                                                "DOCTOR",
+                                                "CASHIER",
+                                                "PHARMACIST",
+                                                "ADMIN")
                                         .anyRequest()
                                         .authenticated())
                 .oauth2ResourceServer(

@@ -44,7 +44,13 @@ public class ResourceServiceImpl implements ResourceService {
 
     @Override
     public List<Department> departments() {
-        return departments.selectList(new QueryWrapper<Department>().orderByAsc("id"));
+        var result = departments.selectList(new QueryWrapper<Department>().orderByAsc("id"));
+        if (Actor.is("PATIENT")) {
+            var counts = com.smarthis.module.scheduling.ExamQueues.counts(db, 0);
+            for (var d : result)
+                if ("EXAM".equals(d.deptType)) d.currentQueueCount = counts.getOrDefault(d.id, 0);
+        }
+        return result;
     }
 
     @Override
@@ -83,7 +89,8 @@ public class ResourceServiceImpl implements ResourceService {
                     require(
                             db.sql(
                                             """
-select id from registration where dept_id=? and status in ('WAITING','IN_CONSULT')
+select id from registration where dept_id=? and (status in ('WAITING','IN_CONSULT','WAIT_EXAM','RETURN_WAIT')
+or exists(select 1 from prescription p where p.reg_id=registration.id and p.status in ('PENDING_REVIEW','RETURNED')))
 limit 1 for update
 """)
                                     .param(input.id)
@@ -182,10 +189,16 @@ limit 1 for update
                         .distinct()
                         .toList();
         if (ids.isEmpty()) return;
-        var names =
+        var doctors =
                 users.selectBatchIds(ids).stream()
-                        .collect(java.util.stream.Collectors.toMap(u -> u.id, u -> u.realName));
-        list.forEach(slot -> slot.doctorName = names.get(slot.doctorId));
+                        .collect(java.util.stream.Collectors.toMap(u -> u.id, u -> u));
+        for (var slot : list) {
+            var doctor = doctors.get(slot.doctorId);
+            if (doctor != null) {
+                slot.doctorName = doctor.realName;
+                slot.doctorOnDutyStatus = doctor.onDutyStatus;
+            }
+        }
     }
 
     @Override
@@ -225,6 +238,7 @@ limit 1 for update
         slots.insert(slot);
         var created = slots.selectById(slot.id);
         created.doctorName = doctor.realName;
+        created.doctorOnDutyStatus = doctor.onDutyStatus;
         return created;
     }
 }

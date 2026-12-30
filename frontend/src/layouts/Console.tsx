@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import ExamManagement from './ExamManagement'
 import ClinicManagement, { type Unit } from './ClinicManagement'
 import { Plus } from 'lucide-react'
 import { get, post, type User, type Patient } from '../api'
 import { chart } from './navigation'
-export function Finder({ cashier }: { cashier: boolean }) {
+export function Finder({ cashier, exact }: { cashier: boolean; exact: boolean }) {
   const [term, setTerm] = useState(''),
     [rows, setRows] = useState<Patient[]>([]),
     [error, fail] = useState('')
   useEffect(() => {
     let live = true
+    if (cashier && !term.trim()) return
     const timer = setTimeout(
       () =>
         get<Patient[]>('/patients?keyword=' + encodeURIComponent(term.trim()))
@@ -24,10 +26,11 @@ export function Finder({ cashier }: { cashier: boolean }) {
       live = false
       clearTimeout(timer)
     }
-  }, [term])
+  }, [term, cashier])
   return (
     <>
       <h2>全局患者快搜</h2>
+      {(cashier || exact) && <p className="hint">请按姓名、就诊卡号或手机号精确检索</p>}
       <input
         autoFocus
         className="entry"
@@ -44,13 +47,13 @@ export function Finder({ cashier }: { cashier: boolean }) {
       {rows.map((row) => (
         <button
           className="search-row"
-          disabled={cashier}
+          disabled={cashier || row.canDetail === false}
           key={row.id}
           onClick={() => chart(row.id)}
         >
           <b>{row.name}</b>
           {row.patientNo}
-          <span>{cashier ? '仅供核对' : '打开全景'}</span>
+          <span>{cashier || row.canDetail === false ? '仅供核对' : '打开全景'}</span>
         </button>
       ))}
     </>
@@ -60,6 +63,7 @@ export const roles = {
   ADMIN: '管理员',
   DOCTOR: '医生',
   CASHIER: '收费员',
+  TECH: '医技人员',
   PHARMACIST: '药师',
   PATIENT: '患者',
 }
@@ -67,6 +71,7 @@ type ManagedUser = User & { enabled: boolean; pendingReview: boolean; deptId: nu
 
 const unitTypes: Partial<Record<User['role'], string>> = {
   DOCTOR: 'OUTPATIENT',
+  TECH: 'EXAM',
   PHARMACIST: 'PHARMACY',
   CASHIER: 'CASHIER',
 }
@@ -362,7 +367,8 @@ function ClinicForm({
 export function Administration() {
   const [adding, setAdding] = useState(false)
   const [editing, edit] = useState<Unit>()
-  const [manage, showClinics] = useState(false)
+  const [section, setSection] = useState('accounts')
+  const manage = section === 'clinics'
   function refresh(message: string) {
     notify(message)
     reload((n) => n + 1)
@@ -405,23 +411,25 @@ export function Administration() {
     <section className="panel">
       <div className="flex items-center justify-between gap-3">
         <h2>系统管理</h2>
-        <button
-          className="solid"
-          onClick={() => {
-            notify('')
-            setAdding(true)
-          }}
-        >
-          <Plus size={16} aria-hidden="true" />
-          新增门诊
-        </button>
+        {section !== 'exams' && (
+          <button
+            className="solid"
+            onClick={() => {
+              notify('')
+              setAdding(true)
+            }}
+          >
+            <Plus size={16} aria-hidden="true" />
+            新增门诊
+          </button>
+        )}
       </div>
       <div className="actions mt-4">
         <button
-          className={manage ? 'outline-btn' : 'solid'}
-          aria-pressed={!manage}
+          className={section === 'accounts' ? 'solid' : 'outline-btn'}
+          aria-pressed={section === 'accounts'}
           onClick={() => {
-            showClinics(false)
+            setSection('accounts')
             notify('')
           }}
         >
@@ -431,12 +439,22 @@ export function Administration() {
           className={manage ? 'solid' : 'outline-btn'}
           aria-pressed={manage}
           onClick={() => {
-            showClinics(true)
+            setSection('clinics')
             notify('')
             reload((n) => n + 1)
           }}
         >
           门诊管理
+        </button>
+        <button
+          className={section === 'exams' ? 'solid' : 'outline-btn'}
+          aria-pressed={section === 'exams'}
+          onClick={() => {
+            setSection('exams')
+            notify('')
+          }}
+        >
+          检查项目管理
         </button>
       </div>
       {(adding || editing) && (
@@ -455,7 +473,9 @@ export function Administration() {
       )}
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
-      {manage ? (
+      {section === 'exams' ? (
+        <ExamManagement />
+      ) : manage ? (
         <ClinicManagement units={units} edit={edit} refresh={refresh} />
       ) : (
         <>
@@ -565,6 +585,11 @@ export function DutySelect({ refresh }: { refresh: () => void }) {
               try {
                 await post('/doctor/duty-status', { onDutyStatus })
                 refresh()
+                if (onDutyStatus === 'ON_DUTY') {
+                  const summary = await get<{ remainQuota: number }>('/doctor/summary')
+                  if (summary.remainQuota === 0)
+                    window.alert('您今日暂无排班号源，患者暂时无法挂号，请联系管理员放号')
+                }
               } catch (e) {
                 fail((e as Error).message)
               } finally {

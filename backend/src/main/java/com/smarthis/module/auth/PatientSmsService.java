@@ -59,7 +59,7 @@ public class PatientSmsService {
         return db.sql(
                         """
 select u.id, u.username, u.credential_version from sys_user u
-where u.phone=? and u.role='PATIENT' and u.enabled=1 and u.pending_review=0
+where u.phone=? and u.role in ('PATIENT','DOCTOR','CASHIER','PHARMACIST','TECH') and u.enabled=1 and u.pending_review=0
 and not exists (select 1 from sys_user other_user where other_user.phone=u.phone and other_user.id<>u.id)
 """)
                 .param(phone)
@@ -74,7 +74,20 @@ and not exists (select 1 from sys_user other_user where other_user.phone=u.phone
     }
 
     public Message send(String phone) {
-        return issue(new Destination(phone, Purpose.RESET), patient(phone));
+        return send(phone, null);
+    }
+
+    public Message send(String phone, String boundAccount) {
+        return issue(new Destination(phone, Purpose.RESET), eligible(phone, boundAccount));
+    }
+
+    private Patient eligible(String phone, String boundAccount) {
+        var account = patient(phone);
+        require(
+                boundAccount == null || Long.toString(account.id()).equals(boundAccount),
+                403,
+                "请使用原浏览器或管理员重置码");
+        return account;
     }
 
     private void requireUnusedPhone(String phone) {
@@ -144,15 +157,20 @@ and not exists (select 1 from sys_user other_user where other_user.phone=u.phone
 
     @Transactional(rollbackFor = Exception.class)
     public Account reset(String phone, String code, String password) {
+        return reset(phone, code, password, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Account reset(String phone, String code, String password, String boundAccount) {
         AuthServiceImpl.checkPasswordLength(password);
-        var patient = patient(phone);
+        var patient = eligible(phone, boundAccount);
         consume(new Destination(phone, Purpose.RESET), patient, code);
         int changed =
                 db.sql(
                                 """
 update sys_user set password_hash=?, credential_version=credential_version+1,
     reset_code_hash=null, reset_expires_at=null
-where id=? and phone=? and role='PATIENT' and enabled=1 and pending_review=0
+where id=? and phone=? and role in ('PATIENT','DOCTOR','CASHIER','PHARMACIST','TECH') and enabled=1 and pending_review=0
     and credential_version=?
 """)
                         .param(passwords.encode(password))

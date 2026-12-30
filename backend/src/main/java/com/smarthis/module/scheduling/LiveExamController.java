@@ -1,0 +1,356 @@
+package com.smarthis.module.scheduling;
+
+import static com.smarthis.common.BusinessException.*;
+
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.smarthis.common.*;
+import com.smarthis.module.resource.*;
+
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.*;
+
+import java.time.*;
+import java.util.*;
+import java.util.stream.Collectors;
+
+@RestController
+@RequestMapping("/api/v1/scheduling")
+public class LiveExamController {
+    private final JdbcClient db;
+    private final ExamSchedulePlanMapper plans;
+    private final ExamItemMapper items;
+    private final ExamDependencyMapper edges;
+    private final DepartmentMapper departments;
+
+    public LiveExamController(
+            JdbcClient db,
+            ExamSchedulePlanMapper plans,
+            ExamItemMapper items,
+            ExamDependencyMapper edges,
+            DepartmentMapper departments) {
+        this.db = db;
+        this.plans = plans;
+        this.items = items;
+        this.edges = edges;
+        this.departments = departments;
+    }
+
+    record Line(long id, String orderNo, String examName, long deptId, LocalDateTime paidAt) {}
+
+    @GetMapping("/queue")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Result<?> queue() {
+        return Result.ok(
+                db.sql(
+                                "select s.id,o.order_no,s.exam_name,s.dept_id,b.paid_at "
+                                        + ExamQueues.PAID
+                                        + " order by b.paid_at,b.id,s.step_order")
+                        .query(Line.class)
+                        .list());
+    }
+
+    record Ticket(
+            long id,
+            String orderNo,
+            String examName,
+            String patientName,
+            String status,
+            LocalDateTime paidAt,
+            Long technicianId) {}
+
+    @GetMapping("/tech/queue")
+    @PreAuthorize("hasRole('TECH')")
+    public Result<?> tickets() {
+        return Result.ok(
+                db.sql(
+                                """
+select s.id,o.order_no,s.exam_name,(select name from patient_profile where id=o.patient_id) as patient_name,
+s.status,b.paid_at,s.technician_id
+"""
+                                        + ExamQueues.PAID
+                                        + """
+ and s.dept_id=(select dept_id from sys_user where id=? and enabled=1)
+ order by b.paid_at,b.id,s.step_order
+""")
+                        .param(Actor.id())
+                        .query(Ticket.class)
+                        .list());
+    }
+
+    record Duty(@jakarta.validation.constraints.NotNull Boolean onDuty) {}
+
+    @GetMapping("/tech/duty")
+    @PreAuthorize("hasRole('TECH')")
+    public Result<?> duty() {
+        return Result.ok(db.sql("select on_duty_status from sys_user where id=?")
+                .param(Actor.id()).query(String.class).single().equals("ON_DUTY"));
+    }
+
+    @PostMapping("/tech/duty")
+    @PreAuthorize("hasRole('TECH')")
+    @Transactional(rollbackFor = Exception.class)
+    public Result<?> updateDuty(@jakarta.validation.Valid @RequestBody Duty input) {
+        changed(db.sql("""
+                update sys_user set on_duty_status=? where id=? and enabled=1 and role='TECH'
+                and exists(select 1 from department d where d.id=sys_user.dept_id and d.enabled=1
+                and d.dept_type='EXAM')
+                """).params(input.onDuty() ? "ON_DUTY" : "OFF_DUTY", Actor.id()).update());
+        return Result.ok(input.onDuty());
+    }
+
+    record Report(
+            @jakarta.validation.constraints.NotBlank
+                    @jakarta.validation.constraints.Size(max = 2000)
+                    String text) {}
+
+    @PostMapping("/tech/{id}/call")
+    @PreAuthorize("hasRole('TECH')")
+    @Transactional(rollbackFor = Exception.class)
+    public Result<?> call(@PathVariable long id) {
+        return process(id, null);
+    }
+
+    @PostMapping("/tech/{id}/report")
+    @PreAuthorize("hasRole('TECH')")
+    @Transactional(rollbackFor = Exception.class)
+    public Result<?> report(
+            @PathVariable long id, @jakarta.validation.Valid @RequestBody Report input) {
+        return process(id, input.text().strip());
+    }
+
+    @PostMapping("/queue/{id}/complete")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Transactional(rollbackFor = Exception.class)
+    public Result<?> complete(
+            @PathVariable long id, @jakarta.validation.Valid @RequestBody Report input) {
+        return process(id, input.text().strip());
+    }
+
+    private Result<?> process(long id, String text) {
+        // 先锁就诊，再锁具体检查，串行处理同一挂号下多张申请单的最后一份报告。
+        var reg =
+                db.sql(
+                                """
+select id from registration where id=(select o.reg_id from exam_order o
+join exam_schedule_plan s on s.exam_order_id=o.id where s.id=?) for update
+""")
+                        .param(id)
+                        .query(Long.class)
+                        .optional();
+        if (Actor.is("TECH"))
+            require(
+                    db.sql(
+                                    """
+select u.id from sys_user u join department d on d.id=u.dept_id
+where u.id=? and u.enabled=1 and d.enabled=1 and d.dept_type='EXAM'
+and (?=0 or u.on_duty_status='ON_DUTY')
+and d.id=(select dept_id from exam_schedule_plan where id=?) for update
+""")
+                            .params(Actor.id(), text == null ? 1 : 0, id)
+                            .query(Long.class)
+                            .optional()
+                            .isPresent(),
+                    403,
+                    "仅可操作本人检查室的项目");
+        long order =
+                found(
+                        db.sql("select o.id " + ExamQueues.PAID + " and s.id=? for update")
+                                .param(id)
+                                .query(Long.class)
+                                .optional()
+                                .orElse(null));
+        var rows =
+                plans.selectList(new QueryWrapper<ExamSchedulePlan>().eq("exam_order_id", order));
+        var step = found(plans.selectById(id));
+        for (var edge :
+                edges.selectList(
+                        new QueryWrapper<ExamDependency>().eq("after_exam_code", step.examCode))) {
+            for (var prev : rows)
+                if (prev.examCode.equals(edge.beforeExamCode)) {
+                    require(
+                            "DONE".equals(prev.status) && remaining(prev, edge) == 0,
+                            409,
+                            "请先完成前置项目并满足间隔要求");
+                }
+        }
+        if (text == null) {
+            changed(
+                    db.sql(
+                                    "update exam_schedule_plan set"
+                                        + " status='CALLED',technician_id=?,called_at=current_timestamp"
+                                        + " where id=? and status='PENDING'")
+                            .params(Actor.id(), id)
+                            .update());
+            return Result.ok(true);
+        }
+        if (Actor.is("TECH"))
+            require(
+                    "CALLED".equals(step.status) && Objects.equals(step.technicianId, Actor.id()),
+                    409,
+                    "请由叫号人员提交报告");
+        changed(
+                db.sql(
+                                """
+update exam_schedule_plan set status='DONE',finished_at=current_timestamp,technician_id=?,report_text=?
+where id=? and status in ('PENDING','CALLED')
+""")
+                        .params(Actor.id(), text, id)
+                        .update());
+        db.sql(
+                        """
+update exam_order set status='DONE' where id=? and status='SCHEDULED'
+and not exists(select 1 from exam_schedule_plan where exam_order_id=? and status<>'DONE')
+""")
+                .params(order, order)
+                .update();
+        reg.ifPresent(
+                r ->
+                        db.sql(
+                                        """
+update registration set status='RETURN_WAIT' where id=? and status='WAIT_EXAM'
+and not exists(select 1 from exam_order where reg_id=? and status in ('PENDING_PAY','SCHEDULED'))
+""")
+                                .params(r, r)
+                                .update());
+        return Result.ok(true);
+    }
+
+    private int remaining(ExamSchedulePlan p, ExamDependency edge) {
+        if (p.finishedAt == null || edge.minGapMinutes == 0) return 0;
+        long millis =
+                Duration.between(
+                                db.sql("select localtimestamp").query(LocalDateTime.class).single(),
+                                p.finishedAt.plusMinutes(edge.minGapMinutes))
+                        .toMillis();
+        return (int) Math.max(0, (millis + 59999) / 60000);
+    }
+
+    record Visit(long stepId, long patientId, long deptId, int serviceMinutes) {}
+
+    record Route(
+            SchedulingService.Plan plan,
+            List<Department> rooms,
+            int unpaid,
+            List<String> fasting) {}
+
+    @GetMapping("/my-route")
+    @PreAuthorize("hasRole('PATIENT')")
+    @Transactional(readOnly = true)
+    public Result<?> mine() {
+        long patient =
+                found(
+                        db.sql("select id from patient_profile where user_id=?")
+                                .param(Actor.id())
+                                .query(Long.class)
+                                .optional()
+                                .orElse(null));
+        int unpaid =
+                db.sql(
+                                "select count(*) from exam_order where patient_id=? and"
+                                        + " status='PENDING_PAY'")
+                        .param(patient)
+                        .query(Integer.class)
+                        .single();
+        var visits =
+                db.sql(
+                                "select s.id as step_id,o.patient_id,s.dept_id,s.service_minutes "
+                                        + ExamQueues.PAID
+                                        + " order by b.paid_at,b.id,s.step_order")
+                        .query(Visit.class)
+                        .list();
+        Set<Long> mine = new HashSet<>();
+        Map<Long, Set<Long>> ahead = new HashMap<>();
+        Map<Long, Integer> minutes = new HashMap<>(),
+                wait = new HashMap<>(),
+                count = new HashMap<>();
+        for (var v : visits) {
+            var people = ahead.computeIfAbsent(v.deptId(), d -> new HashSet<>());
+            if (v.patientId() == patient) {
+                mine.add(v.stepId());
+                count.put(v.stepId(), people.size());
+                wait.put(v.stepId(), minutes.getOrDefault(v.deptId(), 0));
+            } else {
+                people.add(v.patientId());
+                minutes.merge(v.deptId(), v.serviceMinutes(), Integer::sum);
+            }
+        }
+        if (mine.isEmpty()) return Result.ok(new Route(null, List.of(), unpaid, List.of()));
+        var rows =
+                plans.selectList(
+                        new QueryWrapper<ExamSchedulePlan>()
+                                .inSql(
+                                        "exam_order_id",
+                                        "select id from exam_order where patient_id="
+                                                + patient
+                                                + " and status='SCHEDULED'")
+                                .orderByAsc("exam_order_id", "input_order", "id"));
+        var catalog =
+                items.selectList(null).stream().collect(Collectors.toMap(i -> i.examCode, i -> i));
+        var rooms =
+                departments
+                        .selectList(new QueryWrapper<Department>().eq("dept_type", "EXAM"))
+                        .stream()
+                        .collect(Collectors.toMap(r -> r.id, r -> r));
+        var staffed = new HashSet<>(db.sql("""
+                select distinct dept_id from sys_user where role='TECH' and enabled=1
+                and pending_review=0 and on_duty_status='ON_DUTY' and dept_id is not null
+                """).query(Long.class).list());
+        var deps = edges.selectList(null);
+        var nodes = new LinkedHashMap<String, SchedulingService.Node>();
+        var usedRooms = new LinkedHashMap<Long, Department>();
+        var fasting = new ArrayList<String>();
+        // 跨单同名检查也保留每一行。依赖按原申请单分别计算。
+        var names = new HashMap<Long, String>();
+        var unique = new HashSet<String>();
+        for (var s : rows)
+            if (mine.contains(s.id))
+                names.put(s.id, unique.add(s.examCode) ? s.examCode : s.examCode + "#" + s.id);
+        for (var s : rows) {
+            if (!mine.contains(s.id)) continue;
+            var room = found(rooms.get(s.deptId));
+            require(room.enabled, 409, "检查室已暂停服务，请联系窗口核对");
+            require(staffed.contains(room.id), 409,
+                    room.name + "当前无在岗医技人员，请先联系窗口，暂勿前往");
+            if (usedRooms.putIfAbsent(room.id, room) == null)
+                room.currentQueueCount = count.get(s.id);
+            var source = found(catalog.get(s.examCode));
+            var item = new ExamItem();
+            item.examCode = names.get(s.id);
+            item.name = s.examName;
+            item.deptId = s.deptId;
+            item.durationMinutes = s.serviceMinutes;
+            item.prepMinutes = source.prepMinutes;
+            if (source.requiresFasting) fasting.add(item.name);
+            var before = new ArrayList<ExamDependency>();
+            int delay = 0;
+            for (var edge : deps)
+                if (edge.afterExamCode.equals(s.examCode)) {
+                    for (var p : rows)
+                        if (p.examOrderId.equals(s.examOrderId)
+                                && p.examCode.equals(edge.beforeExamCode)) {
+                            if ("DONE".equals(p.status))
+                                delay = Math.max(delay, remaining(p, edge));
+                            else {
+                                var copy = new ExamDependency();
+                                copy.beforeExamCode = names.get(p.id);
+                                copy.minGapMinutes = edge.minGapMinutes;
+                                before.add(copy);
+                            }
+                        }
+                }
+            nodes.put(
+                    item.examCode,
+                    new SchedulingService.Node(
+                            item, room, before, delay, wait.get(s.id), count.get(s.id)));
+        }
+        require(!nodes.isEmpty() && nodes.size() == mine.size(), 409, "检查状态已更新，请刷新");
+        return Result.ok(
+                new Route(
+                        SchedulingService.calculate(new ArrayList<>(nodes.keySet()), nodes),
+                        new ArrayList<>(usedRooms.values()),
+                        unpaid,
+                        fasting));
+    }
+}

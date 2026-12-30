@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useRef, useEffect, useState } from 'react'
 import { get, post, type User } from '../../api'
 
 type Bill = {
@@ -26,23 +26,39 @@ export default function Billing({ user }: { user: User }) {
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
 
-  async function refresh() {
-    setBusy(true)
+  const version = useRef(0)
+  async function refresh(quiet = false) {
+    const n = ++version.current
+    if (!quiet) setBusy(true)
     try {
       const [pending, history] = await Promise.all([
         get<Bill[]>('/billing/pending'),
         staff ? get<Summary>('/billing/records') : undefined,
       ])
+      if (n !== version.current) return
       setBills(pending)
       setSummary(history)
     } catch (e) {
+      if (n !== version.current || quiet) return
       setError((prior) => [prior, (e as Error).message].filter(Boolean).join('。'))
       setBills([])
       setSummary(undefined)
     } finally {
-      setBusy(false)
+      if (!quiet) setBusy(false)
     }
   }
+  useEffect(() => {
+    if (busy) return
+    const sync = () => {
+      if (!document.hidden) void refresh(true)
+    }
+    const timer = setInterval(sync, 10000)
+    window.addEventListener('focus', sync)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('focus', sync)
+    }
+  }, [busy])
   useEffect(() => {
     void refresh()
   }, [staff])
@@ -63,7 +79,7 @@ export default function Billing({ user }: { user: User }) {
   return (
     <>
       <div className="pagehead">
-        <h1>收费结算</h1>
+        <h1>{staff ? '收费结算' : '我的缴费'}</h1>
         <button
           className="outline-btn"
           disabled={busy}

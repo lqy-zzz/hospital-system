@@ -295,7 +295,7 @@ class AccountAccessTest extends IntegrationTest {
         assertThat(
                         db.sql(
                                         "select count(*) from billing_record where reg_id=? and"
-                                            + " patient_id=?")
+                                                + " patient_id=?")
                                 .params(reg, profile)
                                 .query(Long.class)
                                 .single())
@@ -352,13 +352,20 @@ class AccountAccessTest extends IntegrationTest {
         request(doctor, path, null, 403);
         request(login("patient1"), path, "{}", 403);
         assertThat(request(admin, path, null, 200).size()).isGreaterThanOrEqualTo(2);
-        var created = request(admin, "/departments", """
-                {"deptType":"OUTPATIENT","name":"联测骨科"}
-                """, 200);
+        var created =
+                request(
+                        admin,
+                        "/departments",
+                        """
+                        {"deptType":"OUTPATIENT","name":"联测骨科"}
+                        """,
+                        200);
         String id = created.path("id").asString();
-        String body = """
+        String body =
+                """
                 {"id":%s,"deptType":"OUTPATIENT","name":"联测骨科新址","floorNo":5,"enabled":false}
-                """.formatted(id);
+                """
+                        .formatted(id);
         request(doctor, "/departments", body, 403);
         request(admin, "/departments", body.replace("OUTPATIENT", "EXAM"), 400);
         request(admin, "/departments", body.replace("联测骨科新址", "全科门诊"), 409);
@@ -379,19 +386,23 @@ class AccountAccessTest extends IntegrationTest {
         request(admin, "/departments", body, 200);
         assertThat(request(admin, "/schedules?deptId=" + id, null, 200).size()).isZero();
         request(admin, "/admin/roster", "{}", 200);
-        request(admin, "/departments", body.replace("false","true"), 200);
+        request(admin, "/departments", body.replace("false", "true"), 200);
         assertThat(request(admin, "/schedules?deptId=" + id, null, 200).get(0).path("id").asLong())
                 .isEqualTo(slot);
-        db.sql("""
-                insert into registration(reg_no,patient_id,schedule_id,dept_id,doctor_id,queue_number,reg_fee)
-                values ('roster-test',1,?,?,?,1,15.00)
-                """).params(slot, Long.parseLong(id), applicant.path("id").asLong()).update();
+        db.sql(
+                        """
+insert into registration(reg_no,patient_id,schedule_id,dept_id,doctor_id,queue_number,reg_fee)
+values ('roster-test',1,?,?,?,1,15.00)
+""")
+                .params(slot, Long.parseLong(id), applicant.path("id").asLong())
+                .update();
         request(admin, "/departments", body, 409);
     }
 
     private JsonNode loginFromSignup(String application) throws Exception {
         var input = json.readTree(application);
-        String body = credentials(input.path("phone").asString(), input.path("password").asString());
+        String body =
+                credentials(input.path("phone").asString(), input.path("password").asString());
         return request(null, "/auth/login", body, 200);
     }
 
@@ -408,9 +419,12 @@ class AccountAccessTest extends IntegrationTest {
         var session = loginFromSignup(application);
         String path = "/patients/" + session.path("patientId").asLong();
         String card = request(admin, path, null, 200).path("patientNo").asString();
-        String audit = "{\"patientId\":" + session.path("patientId").asLong()
-                + ",\"items\":[{\"drugId\":1,\"qty\":1}]}";
+        String audit =
+                "{\"patientId\":"
+                        + session.path("patientId").asLong()
+                        + ",\"items\":[{\"drugId\":1,\"qty\":1}]}";
         request(admin, "/audit/prescription", audit, 200);
+        request(login("pharm1"), "/audit/prescription", audit, 403);
         request(
                 admin,
                 "/admin/users/" + user.path("id").asLong() + "/delete",
@@ -429,7 +443,7 @@ class AccountAccessTest extends IntegrationTest {
                 admin, put("/api/v1" + path).contentType("application/json").content(profile), 409);
         request(admin, path + "/history", null, 200);
         request(admin, "/audit/prescription", audit, 404);
-        request(login("pharm1"), "/audit/prescription", audit, 404);
+        request(login("pharm1"), "/audit/prescription", audit, 403);
         String replacement = verifiedSignup(phone);
         request(null, "/auth/signup", replacement, 200);
         var current = request(admin, byPhone, null, 200);
@@ -450,12 +464,125 @@ class AccountAccessTest extends IntegrationTest {
         request(admin, path + "/review", "{\"approve\":true,\"deptId\":1}", 200);
         var query = "select status from doctor_schedule where doctor_id=?";
         assertThat(db.sql(query).param(id).query(String.class).list())
-                .hasSize(5).containsOnly("OPEN");
+                .hasSize(5)
+                .containsOnly("OPEN");
         request(admin, path + "/delete", confirm, 200);
         request(admin, "/admin/roster", "{}", 200);
         assertThat(db.sql(query).param(id).query(String.class).list())
-                .hasSize(5).containsOnly("CLOSED");
+                .hasSize(5)
+                .containsOnly("CLOSED");
         request(null, "/auth/login", credentials(phone, "Example123"), 401);
+    }
+
+    @Test
+    void exactLookupIsMinimalAndDoctorMustHaveAVisit() throws Exception {
+        var desk = login("cashier1");
+        var doctor = login("dr_zhang");
+        var other = login("dr_li");
+        var admin = login("admin");
+        assertThat(request(desk, "/patients", null, 200).size()).isZero();
+        assertThat(request(desk, "/patients?keyword=1380000", null, 200).size()).isZero();
+        var lookup = "/patients?keyword=13800000006";
+        var row = request(desk, lookup, null, 200).get(0);
+        assertThat(row.path("phone").asString()).isEqualTo("138****0006");
+        assertThat(row.toString()).doesNotContain("青霉素", "5101", "1998-05-12");
+        assertThat(request(admin, lookup, null, 200).get(0).path("phone").asString())
+                .isEqualTo("13800000006");
+        var id =
+                request(
+                                admin,
+                                "/patients",
+                                "{\"name\":\"跨科核对\",\"gender\":\"OTHER\",\"allergyTags\":\"花粉\"}",
+                                200)
+                        .path("id")
+                        .asLong();
+        String base = "/patients/" + id;
+        String exact = "/patients?keyword=跨科核对";
+        assertThat(request(doctor, "/patients", null, 200).toString()).doesNotContain("跨科核对");
+        assertThat(request(doctor, "/patients?keyword=跨科", null, 200).size()).isZero();
+        assertThat(request(doctor, exact, null, 200).get(0).path("canDetail").asBoolean())
+                .isFalse();
+        for (var suffix : java.util.List.of("", "/history", "/vitals", "/medications"))
+            request(doctor, base + suffix, null, 403);
+        var reg =
+                request(desk, "/registrations", "{\"patientId\":" + id + ",\"scheduleId\":1}", 200);
+        assertThat(
+                        request(desk, exact, null, 200)
+                                .get(0)
+                                .path("activeSlotsToday")
+                                .get(0)
+                                .asString())
+                .isEqualTo("AM");
+        assertThat(request(doctor, exact, null, 200).toString()).doesNotContain("花粉");
+        assertThat(request(doctor, "/patients", null, 200).toString()).contains("跨科核对");
+        for (var suffix : java.util.List.of("", "/history", "/vitals")) {
+            request(doctor, base + suffix, null, 200);
+            request(other, base + suffix, null, 403);
+        }
+        request(desk, "/registrations/" + reg.path("id").asLong() + "/cancel", "{}", 200);
+        request(doctor, base, null, 403);
+        assertThat(request(desk, exact, null, 200).get(0).path("activeSlotsToday").size()).isZero();
+        assertThat(
+                        request(admin, "/schedules", null, 200)
+                                .get(0)
+                                .path("doctorOnDutyStatus")
+                                .asString())
+                .isEqualTo("ON_DUTY");
+    }
+
+    @Test
+    void approvedStaffCanResetOnTrainingDomainButNotWithAnotherDeviceBinding() throws Exception {
+        var admin = login("admin");
+        for (var entry : java.util.Map.of("DOCTOR", 1, "CASHIER", 8, "PHARMACIST", 7).entrySet()) {
+            var phone = "1390000030" + entry.getValue();
+            long id =
+                    request(null, "/auth/signup", signup(phone, entry.getKey()), 200)
+                            .path("id")
+                            .asLong();
+            request(null, SMS, phoneBody(phone), 400);
+            request(
+                    admin,
+                    "/admin/users/" + id + "/review",
+                    "{\"approve\":true,\"deptId\":" + entry.getValue() + "}",
+                    200);
+            var old = loginFromSignup(signup(phone, entry.getKey())).path("token").asString();
+            var send =
+                    post("/api/v1" + SMS)
+                            .contentType("application/json")
+                            .content(phoneBody(phone))
+                            .with(
+                                    r -> {
+                                        r.setServerName("training.example.test");
+                                        r.setRemoteAddr("127.0.0.1");
+                                        return r;
+                                    });
+            exchange(null, send.header("X-Team-Account", "1"), 403);
+            var code =
+                    exchange(
+                                    null,
+                                    post("/api/v1" + SMS)
+                                            .contentType("application/json")
+                                            .content(phoneBody(phone))
+                                            .header("X-Team-Account", Long.toString(id))
+                                            .with(
+                                                    r -> {
+                                                        r.setServerName("training.example.test");
+                                                        r.setRemoteAddr("::1");
+                                                        return r;
+                                                    }),
+                                    200)
+                            .path("demoCode")
+                            .asString();
+            var body = smsReset(phone, code);
+            request(null, SMS + "/reset", body, 200);
+            request(null, SMS + "/reset", body, 400);
+            request(old, "/auth/me", null, 401);
+            request(
+                    null,
+                    "/auth/login",
+                    credentials(phone, json.readTree(body).path("password").asString()),
+                    200);
+        }
     }
 
     private String smsReset(String phone, String code) {
@@ -490,7 +617,7 @@ class AccountAccessTest extends IntegrationTest {
     }
 
     @Test
-    void patientSmsUnavailableForRemoteRequestsAndOtherRoles() throws Exception {
+    void smsUnavailableForRemoteRequestsAdminsAndInvalidNumbers() throws Exception {
         assertThat(request(null, "/auth/reset-options", null, 200).path("patientSms").asBoolean())
                 .isTrue();
         exchange(
@@ -505,13 +632,7 @@ class AccountAccessTest extends IntegrationTest {
                                 }),
                 403);
         for (String phone :
-                java.util.List.of(
-                        "13800000001",
-                        "13800000002",
-                        "13800000004",
-                        "13800000005",
-                        "13800000999",
-                        "invalid")) {
+                java.util.List.of("13800000001", "13800000000", "13800000999", "invalid")) {
             request(null, SMS, phoneBody(phone), 400);
             request(null, SMS + "/reset", smsReset(phone, "123456"), 400);
         }

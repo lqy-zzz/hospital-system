@@ -70,7 +70,7 @@ public class VitalController {
         return Result.ok(
                 db.sql(
                                 "select * from patient_vital where patient_id=? order by"
-                                    + " recorded_at desc,id desc")
+                                        + " recorded_at desc,id desc")
                         .param(id)
                         .query(Vital.class)
                         .list());
@@ -79,10 +79,23 @@ public class VitalController {
     private int validate(long id, Input input) {
         patients.detail(id);
         if (input.regId() != null) {
+            if (Actor.is("DOCTOR"))
+                require(
+                        db.sql(
+                                        """
+select r.id from registration r join sys_user u on u.id=r.doctor_id and u.dept_id=r.dept_id
+where r.id=? and r.patient_id=? and r.doctor_id=? and r.status<>'CANCELLED'
+""")
+                                .params(input.regId(), id, Actor.id())
+                                .query(Long.class)
+                                .optional()
+                                .isPresent(),
+                        400,
+                        "挂号与当前接诊关系不匹配");
             require(
                     db.sql(
                                             "select count(*) from registration where id=? and"
-                                                + " patient_id=? and status<>'CANCELLED'")
+                                                    + " patient_id=? and status<>'CANCELLED'")
                                     .params(input.regId(), id)
                                     .query(Integer.class)
                                     .single()

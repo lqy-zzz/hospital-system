@@ -46,6 +46,7 @@ from registration r
 left join patient_profile p on p.id=r.patient_id
 left join medical_record m on m.reg_id=r.id
     and m.patient_id=r.patient_id and m.doctor_id=r.doctor_id
+join sys_user u on u.id=r.doctor_id and u.dept_id=r.dept_id and u.enabled=1
 where r.doctor_id=? and r.status='IN_CONSULT'
 order by r.consult_start, r.id limit 1
 """)

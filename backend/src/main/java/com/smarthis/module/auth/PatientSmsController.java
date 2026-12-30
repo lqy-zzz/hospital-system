@@ -43,7 +43,7 @@ public class PatientSmsController {
     @PostMapping("/patient-sms")
     public Result<?> send(HttpServletRequest request, @Valid @RequestBody Request input) {
         require(access.available(request), 403, "未开启本机模拟短信，请使用管理员重置码");
-        return Result.ok(sms.send(input.phone()));
+        return Result.ok(sms.send(input.phone(), request.getHeader("X-Team-Account")));
     }
 
     @PostMapping("/patient-sms/signup")
@@ -55,6 +55,11 @@ public class PatientSmsController {
     @PostMapping("/patient-sms/reset")
     public Result<?> reset(HttpServletRequest request, @Valid @RequestBody Reset input) {
         require(access.available(request), 403, "未开启本机模拟短信，请使用管理员重置码");
-        return Result.ok(sms.reset(input.phone(), input.code(), input.password()));
+        return Result.ok(
+                sms.reset(
+                        input.phone(),
+                        input.code(),
+                        input.password(),
+                        request.getHeader("X-Team-Account")));
     }
 }

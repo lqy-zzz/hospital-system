@@ -13,7 +13,10 @@ with sync_playwright() as w:
     page.goto("http://127.0.0.1:15783/", wait_until="networkidle")
     button(page, "收费员").click()
     button(page, "登录系统").click()
+    expect(page).to_have_url("http://127.0.0.1:15783/billing")
     menu(page, "挂号与排班")
+    expect(page.get_by_text("请按姓名、就诊卡号或手机号精确检索", exact=False)).to_be_visible()
+    expect(page.get_by_role("button", name="周嘉禾")).to_have_count(0)
     dept = page.get_by_label("门诊科室筛选")
     slots = page.locator("main article")
     expect(slots.first).to_be_visible()
@@ -40,10 +43,15 @@ with sync_playwright() as w:
     print("排班乱序、故障、日期清空和恢复通过", flush=True)
 
     def choose(name):
+        page.get_by_label("检索患者档案").fill(name)
+        button(page, "检索").click()
         page.get_by_role("button", name=name).first.click()
         expect(page.locator("main")).to_contain_text("已选定：" + name)
 
     choose("周嘉禾")
+    expect(button(slots.filter(has_text="上午").first, "同时段已挂号")).to_be_disabled()
+    expect(page.locator("main")).to_contain_text("今日已有有效挂号")
+    page.screenshot(path=".tools.local/feedback-cashier.png",full_page=True)
     # 选下午，避免与门诊回放已使用的上午号冲突。
     page.once("dialog", lambda dialog: dialog.accept())
     button(slots.filter(has_text="下午").first, "立即挂号").click()
@@ -56,7 +64,6 @@ with sync_playwright() as w:
     expect(page.locator("main")).not_to_contain_text("取号成功")
     page.get_by_label("检索患者档案").fill("周嘉禾")
     expect(button(page, "立即挂号").first).to_be_disabled()
-    button(page, "检索").click()
     choose("周嘉禾")
     button(page, "退号").click()
     button(page, "确定退号").click()

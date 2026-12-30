@@ -7,11 +7,11 @@ from playwright.sync_api import expect, sync_playwright
 
 ROUTE_CHART = '[aria-label="传统顺序 157 分钟，智能调度 117 分钟"] svg'
 MENUS = {
-    "患者": {"检查调度", "我的档案", "挂号与排班", "收费结算"},
+    "患者": {"我的就诊","检查调度", "我的档案", "挂号与排班", "我的缴费"},
     "医生": {"检查调度", "处方审方", "患者名录", "门诊服务队列", "运营指挥台"},
     "收费员": {"检查调度", "患者名录", "挂号与排班", "收费结算"},
-    "药师": {"检查调度", "处方审方", "西药房发药"},
-    "管理员": {"检查调度", "处方审方", "患者名录", "挂号与排班", "收费结算", "西药房发药", "运营指挥台", "系统管理"},
+    "药师": {"检查调度", "处方审方", "药房发药"},
+    "管理员": {"检查调度", "处方审方", "患者名录", "挂号与排班", "收费结算", "药房发药", "运营指挥台", "系统管理"},
 }
 SECTIONS = ["患者概览", "生命体征", "过敏与风险", "电子病历", "处方与医嘱", "检查与导诊路线", "收费账单", "就诊时间轴"]
 
@@ -51,7 +51,19 @@ def exercise(page, title, role):
         if role == "收费员":
             expect(main).not_to_contain_text("历史就诊归档")
     elif title == "门诊服务队列":
-        button(page, "刷新队列").click()
+        expect(page.get_by_label("切换院区与诊室")).to_have_count(0)
+        expect(page.get_by_label("本人所属科室")).to_contain_text("呼吸内科")
+        page.bring_to_front()
+        refresh = button(page, "刷新队列")
+        with page.expect_response("**/doctor/queue"):
+            refresh.click()
+        expect(refresh).to_be_enabled()
+        for event in ("focus", "visibilitychange"):
+            with page.expect_response("**/doctor/queue"):
+                page.evaluate("e => (e === 'focus' ? window : document).dispatchEvent(new Event(e))", event)
+            # 静默刷新包括五个并行请求，等本轮全部结束再模拟下一次切回。
+            page.wait_for_load_state("networkidle")
+            page.wait_for_timeout(550)
         roster = main.get_by_text("我的排班 · 未来 7 天")
         roster.click()
         expect(main.locator("details[open] table")).to_contain_text("呼吸内科")
@@ -62,6 +74,21 @@ def exercise(page, title, role):
         expect(button(main, "叫号")).to_have_count(0)
         main.get_by_placeholder("搜索患者姓名").clear()
         expect(main).to_contain_text("候诊总表")
+    elif title == "检查调度" and role == "患者":
+        expect(main).to_contain_text("我的检查路线")
+        expect(main).not_to_contain_text("模拟排队")
+        expect(main.locator('input[type="range"]')).to_have_count(0)
+        with page.expect_response("**/scheduling/my-route") as result:
+            button(main,"刷新路线").click()
+        assert result.value.ok
+        plan = result.value.json()["data"]["plan"]
+        if plan:
+            label = f"传统顺序 {plan['naiveMinutes']} 分钟，智能调度 {plan['optimizedMinutes']} 分钟"
+            expect(main.get_by_role("img", name=label).locator("svg")).to_be_visible()
+            assert all(s["queueAhead"] == 0 for s in plan["steps"])
+            assert plan["optimizedMinutes"] != 117
+        else:
+            expect(main).to_contain_text("暂无待检查项目")
     elif title == "检查调度":
         expect(page.locator(ROUTE_CHART)).to_be_visible()
         button(main, "传统顺序").click()
@@ -70,6 +97,12 @@ def exercise(page, title, role):
         with page.expect_response("**/scheduling/optimize"):
             button(main, "重新计算").click()
         expect(page.locator(ROUTE_CHART)).to_be_visible()
+    elif title == "我的就诊":
+        expect(main).to_contain_text("每 10 秒自动更新")
+        button(main,"刷新").click()
+    elif title == "处方审方" and role == "药师":
+        expect(main).to_contain_text("待审处方")
+        expect(main).not_to_contain_text("患者档案编号")
     elif title == "处方审方":
         for case, result in [("配伍禁忌", "BLOCK"), ("重复用药", "WARN"), ("超量预警", "WARN"),
                              ("正常放行", "PASS"), ("过敏阻断", "BLOCK")]:
@@ -77,14 +110,14 @@ def exercise(page, title, role):
             with page.expect_response("**/audit/prescription"):
                 button(main, "开始预检").click()
             expect(main.locator(".outcome." + result)).to_be_visible()
-    elif title == "收费结算":
+    elif title in ("收费结算","我的缴费"):
         button(main, "刷新账单").click()
         main.locator("select").select_option("MOCK_WECHAT")
         expect(main.locator("select")).to_have_value("MOCK_WECHAT")
         expect(main).to_contain_text("待缴金额")
         if role == "患者":
             expect(main).not_to_contain_text("今日实收")
-    elif title == "西药房发药":
+    elif title == "药房发药":
         button(main, "刷新药房").click()
         main.get_by_text("新增药品", exact=True).click()
         expect(main.locator('[name="drugCode"]')).to_be_visible()
@@ -165,7 +198,10 @@ def check_role(page, role, port, output):
     page.set_viewport_size({"width": 390, "height": 844})
     button(page, "导航").click()
     menu(page, "检查调度")
-    expect(page.locator(ROUTE_CHART)).to_be_visible()
+    if role == "患者":
+        expect(page.locator("main")).to_contain_text("我的检查路线")
+    else:
+        expect(page.locator(ROUTE_CHART)).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     snap("mobile")
     account(page, role, logout=True)
@@ -242,8 +278,8 @@ def check_session_recovery(page, port):
 
     # 挂起旧账号发出的目录请求。在同一文档内退出并登录另一个账号，再放回旧 401。
     delayed = []
-    page.route("**/api/v1/scheduling/exam-items", lambda route: delayed.append(route), times=1)
-    with page.expect_request("**/api/v1/scheduling/exam-items"):
+    page.route("**/api/v1/scheduling/my-route", lambda route: delayed.append(route), times=1)
+    with page.expect_request("**/api/v1/scheduling/my-route"):
         menu(page, "检查调度")
     account(page, "患者", logout=True)
     sign_in("医生")

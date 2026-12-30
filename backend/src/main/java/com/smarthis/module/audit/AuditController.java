@@ -12,13 +12,18 @@ import org.springframework.web.bind.annotation.*;
 public class AuditController {
     private final AuditService audit;
 
-    public AuditController(AuditService audit) {
+    private final com.smarthis.module.patient.PatientService patients;
+
+    public AuditController(
+            AuditService audit, com.smarthis.module.patient.PatientService patients) {
+        this.patients = patients;
         this.audit = audit;
     }
 
     @PostMapping("/prescription")
-    @PreAuthorize("hasAnyRole('DOCTOR','PHARMACIST','ADMIN')")
+    @PreAuthorize("hasAnyRole('DOCTOR','ADMIN')")
     public Result<?> check(@Valid @RequestBody AuditService.Request request) {
+        if (Actor.is("DOCTOR")) patients.detail(request.patientId());
         return Result.ok(audit.check(request.patientId(), request.items()));
     }
 }

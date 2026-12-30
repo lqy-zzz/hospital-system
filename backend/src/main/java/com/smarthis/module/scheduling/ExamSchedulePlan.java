@@ -11,8 +11,11 @@ public class ExamSchedulePlan {
 
     public Long examOrderId;
     public Integer stepOrder;
+    public Integer inputOrder;
+    public java.time.LocalDateTime finishedAt;
     public String examCode;
     public String examName;
+    public java.math.BigDecimal orderPrice;
     public Long deptId;
     public Integer floorNo;
     public Integer queueAhead;
@@ -22,5 +25,8 @@ public class ExamSchedulePlan {
     public Integer startOffsetMin;
     public Integer endOffsetMin;
     public String reason;
+    public Long technicianId;
+    public java.time.LocalDateTime calledAt;
+    public String reportText;
     public String status;
 }

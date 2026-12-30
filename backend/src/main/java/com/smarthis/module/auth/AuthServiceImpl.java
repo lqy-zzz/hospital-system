@@ -31,7 +31,15 @@ public class AuthServiceImpl implements AuthService {
     // 删除登录凭据后保留原 ID 供历史业务引用。此标记不是有效的 BCrypt 值。
     private static final String REMOVED = "!";
     private static final Map<String, String> STAFF =
-            Map.of("DOCTOR", "OUTPATIENT", "CASHIER", "CASHIER", "PHARMACIST", "PHARMACY");
+            Map.of(
+                    "DOCTOR",
+                    "OUTPATIENT",
+                    "CASHIER",
+                    "CASHIER",
+                    "TECH",
+                    "EXAM",
+                    "PHARMACIST",
+                    "PHARMACY");
 
     public AuthServiceImpl(
             SysUserMapper users,
@@ -39,7 +47,8 @@ public class AuthServiceImpl implements AuthService {
             org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder passwords,
             JwtService jwt,
             JdbcClient db,
-            PatientSmsService sms, RosterService roster) {
+            PatientSmsService sms,
+            RosterService roster) {
         this.roster = roster;
         this.sms = sms;
         this.db = db;
@@ -175,6 +184,17 @@ where doctor_id=? and work_date>=current_date and status in ('OPEN','FULL')
                     .param(id)
                     .update();
             requireNoVisit("doctor_id=?", id);
+        } else if ("TECH".equals(user.role)) {
+            require(
+                    db.sql(
+                                    "select id from exam_schedule_plan where technician_id=? and"
+                                            + " status='CALLED' for update")
+                            .param(id)
+                            .query(Long.class)
+                            .list()
+                            .isEmpty(),
+                    409,
+                    "请先完成已叫号的检查");
         } else if ("PATIENT".equals(user.role)) {
             requireNoVisit("patient_id in (select id from patient_profile where user_id=?)", id);
         }
@@ -195,14 +215,17 @@ where id=? and role<>'ADMIN' and pending_review=0
                 db.sql(
                                 "select id from registration where "
                                         + condition
-                                        + " and status in ('WAITING','IN_CONSULT') limit 1 for"
-                                        + " update")
+                                        + " and (status in"
+                                        + " ('WAITING','IN_CONSULT','WAIT_EXAM','RETURN_WAIT') or"
+                                        + " exists(select 1 from prescription p where"
+                                        + " p.reg_id=registration.id and p.status in"
+                                        + " ('PENDING_REVIEW','RETURNED'))) limit 1 for update")
                         .param(id)
                         .query(Long.class)
                         .optional()
                         .isEmpty(),
                 409,
-                "还有候诊或接诊中的挂号，请先退号或完成接诊");
+                "仍有未结束的就诊或待审处方，请先完成处理");
     }
 
     private static String digest(String code) {
@@ -314,6 +337,7 @@ where id=? and role<>'ADMIN' and pending_review=0
         user.role = role;
         user.phone = input.phone();
         user.deptId = "PATIENT".equals(role) ? null : input.deptId();
+        if ("TECH".equals(role)) user.onDutyStatus = "OFF_DUTY";
         user.passwordHash = passwords.encode(input.password());
         users.insert(user);
         return users.selectById(user.id);

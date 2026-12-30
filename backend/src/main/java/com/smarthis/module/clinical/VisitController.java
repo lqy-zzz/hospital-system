@@ -44,6 +44,7 @@ public class VisitController {
                                 """
 select r.id,r.patient_id,p.name patient_name,r.queue_number,r.consult_end,r.dept_id
 from registration r join patient_profile p on r.patient_id=p.id join doctor_schedule d on d.id=r.schedule_id
+join sys_user u on u.id=r.doctor_id and u.dept_id=r.dept_id and u.enabled=1
 where r.doctor_id=? and d.work_date=current_date and r.status='COMPLETED' order by r.consult_end desc
 """)
                         .param(Actor.id())
@@ -61,6 +62,7 @@ where r.doctor_id=? and d.work_date=current_date and r.status='COMPLETED' order 
                 db.sql(
                                 """
 update registration set triage_priority=? where id=? and doctor_id=? and status='WAITING'
+and exists(select 1 from sys_user u where u.id=registration.doctor_id and u.dept_id=registration.dept_id)
 and schedule_id in (select id from doctor_schedule where work_date=current_date)
 and id in (select biz_id from billing_record where biz_type='REG' and status='PAID')
 """)
@@ -92,7 +94,7 @@ order by b.id desc
                         .list());
     }
 
-    public record Line(long prescriptionId, String drugName, int qty, String dosageUsage) {}
+    public record Line(long id, long prescriptionId, String drugName, int qty, String dosageUsage) {}
 
     @GetMapping("/patients/{id}/medications")
     @PreAuthorize("hasAnyRole('ADMIN','DOCTOR','PATIENT')")
@@ -101,8 +103,8 @@ order by b.id desc
         return Result.ok(
                 db.sql(
                                 """
-select i.prescription_id,i.drug_name,i.qty,i.dosage_usage from prescription_item i
-join prescription p on p.id=i.prescription_id where p.patient_id=? and p.status in ('PENDING_PAY','PAID','DISPENSED')
+select i.id,i.prescription_id,i.drug_name,i.qty,i.dosage_usage from prescription_item i
+join prescription p on p.id=i.prescription_id where p.patient_id=? and p.status in ('PENDING_REVIEW','RETURNED','PENDING_PAY','PAID','DISPENSED','REPLACED')
 order by p.id desc,i.id
 """)
                         .param(id)

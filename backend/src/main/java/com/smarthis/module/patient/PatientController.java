@@ -19,7 +19,11 @@ public class PatientController {
     @GetMapping
     @PreAuthorize("hasAnyRole('ADMIN','DOCTOR','CASHIER')")
     public Result<?> search(@RequestParam(defaultValue = "") String keyword) {
-        return Result.ok(service.search(keyword));
+        var rows = service.search(keyword);
+        if (Actor.is("CASHIER") && keyword.isBlank()) {
+            return new Result<>(200, "请按姓名、就诊卡号或手机号精确检索", rows, System.currentTimeMillis());
+        }
+        return Result.ok(rows);
     }
 
     @PostMapping

@@ -23,8 +23,8 @@
 | POST | `/api/v1/auth/signup` | 手机号注册患者或提交员工申请 | 公开 |
 | GET | `/api/v1/auth/reset-options` | 返回找回开关 patientSms、注册开关 patientSignupSms 和演示开关 demoData | 公开 |
 | POST | `/api/v1/auth/patient-sms/signup` | 申请患者注册验证码 | 本机演示 |
-| POST | `/api/v1/auth/patient-sms` | 模拟发送患者找回密码验证码 | 本机演示 |
-| POST | `/api/v1/auth/patient-sms/reset` | 通过模拟短信修改患者密码 | 本机演示 |
+| POST | `/api/v1/auth/patient-sms` | 模拟发送找回密码验证码 | 患者、已审核普通员工（实训） |
+| POST | `/api/v1/auth/patient-sms/reset` | 通过模拟短信修改本人密码 | 患者、已审核普通员工（实训） |
 | POST | `/api/v1/auth/reset-password` | 使用一次性重置码更换密码 | 公开 |
 | POST | `/api/v1/admin/users/{id}/review` | 审核尚未启用的员工申请 | ADMIN |
 | POST | `/api/v1/admin/users/{id}/reset-code` | 核验身份后为非管理员签发单次重置码 | ADMIN |
@@ -41,19 +41,22 @@
 ### 1.1 账号注册与找回
 
 - 新页面调用 `POST /auth/signup`，请求示例为 `{"phone":"13800000511","realName":"演示医生","role":"DOCTOR","password":"Training8"}`。手机号为 11 位演示登录名，首位 1，第二位 3–9。不发送真实短信。姓名必填，最长 50 个字符。注册和重置密码均要求 8 个字符以上，UTF-8 长度不超过 72 字节。账号冲突返回 409。
-- 注册返回账号信息，不返回令牌。PATIENT 额外必填 6 位字符串 `code`，验证成功后自动创建独立档案，禁止按同号匹配既有病历。DOCTOR、CASHIER、PHARMACIST 的申请初始为 `enabled=false, pendingReview=true`，密码正确但未审核时登录返回 403。ADMIN 不接受自助注册。兼容接口 `/auth/register` 始终只创建患者，必须同时提交 `phone` 和 `code`，手机号形式的 username 必须与 phone 相同。既有账号继续按原用户名登录。
+- 注册返回账号信息，不返回令牌。PATIENT 额外必填 6 位字符串 `code`，验证成功后自动创建独立档案，禁止按同号匹配既有病历。DOCTOR、CASHIER、PHARMACIST、TECH 的申请初始为 `enabled=false, pendingReview=true`，密码正确但未审核时登录返回 403。ADMIN 不接受自助注册。兼容接口 `/auth/register` 始终只创建患者，必须同时提交 `phone` 和 `code`，手机号形式的 username 必须与 phone 相同。既有账号继续按原用户名登录。
 - 管理员向 `/admin/users/{id}/review` 提交 `{"approve":true,"deptId":1}`。系统只允许对应角色的开放门诊、收费、药房科室。提交 `{"approve":false}` 仅撤销待审申请，允许重新注册。状态冲突返回 409。
 - 管理员核验身份后调用 `/admin/users/{id}/reset-code`，仅面向已启用的非管理员。响应含 `code` 和 `expiresInMinutes`，有效期 15 分钟，重新签发立即覆盖旧码。数据库只保存摘要和失效时间。
 - 删除账号时服务端核对 ID 和完整登录账号。管理员或本人返回 403，待审核申请、账号不匹配、仍在候诊或接诊返回 409，已删除或不存在返回 404。待审核员工可驳回。删除医生会关闭当天和以后的排班。
 - 删除会清除登录凭据、重置码及账号手机号，吊销会话并移出账号列表。原用户 ID 和姓名保留以便追溯业务，患者档案及账单不删除。手机号重新注册后获得全新 ID 和独立档案。原档案不再用于新挂号。团队入口不开放管理接口。
+- GET /patients 返回的摘要增加 canDetail 和 activeSlotsToday。收费员空关键词返回 200、空数组及检索提示。收费员和医生按完整姓名、就诊卡号或手机号精确匹配，结果只包含基础标识、脱敏电话和操作提示，不提供生日、证件、过敏信息。仅收费员的 activeSlotsToday 列出今天有效挂号的时段，用于代挂防重。管理员保留模糊检索。
+- 医生无关键词时仅列出本人本科室今日候诊、当前接诊中、检查中、待复诊（含跨日）及本人已完诊患者。按关键词找到无接诊关系的患者时 canDetail 为 false。详情、维护、历史、体征、临床查询与审方在服务端再次检查关系，无权访问返回 403。医生的挂号历史仅限本人接诊记录。
 - 患者名录与关键词检索仅展示窗口独立建档和已绑定启用患者账号的档案。账号删除后旧档案不再列出，旧表单提交返回 409。历史就诊和账单仍按原权限查询。
 - 用户提交 `POST /auth/reset-password`，必填 `username`、`code` 和新密码 `password`。无效或过期统一返回 400。成功返回 true，原子消费重置码并递增凭据版本，旧令牌下次请求返回 401。
 
-### 1.2 本机患者模拟短信
+### 1.2 注册与找回密码的模拟短信
 
-- 找回方式返回 `{ "patientSms": true }` 时显示患者短信入口。模拟短信只限独立本机演示，关闭时发码及重置接口都返回 403。开关和限制见[本地联调指南](QUICKSTART.md)。
+- 找回方式返回 `{ "patientSms": true }` 时默认显示「手机号验证码」，保留「管理员重置码」。仅供虚构数据实训。team / test 开启 smarthis.demo-sms 且实际连接来自回环地址时允许正式域名 Host，不信任转发头来判断来源。关闭时发码及重置接口都返回 403。开关和限制见[本地联调指南](QUICKSTART.md)。
+- 团队邀请网关额外要求使用最近 7 天注册或登录该账号的浏览器。网关从安全 Cookie 查找绑定，从服务端设置 X-Team-Account，后端核对账号 ID 和手机号。切换账号、清除 Cookie、网关重启或绑定过期后，需重新登录或请管理员核验并发放重置码。模拟验证码会在页面显示，禁止将后端端口直接对外开放。
 - 注册发码向 `/auth/patient-sms/signup` 提交 `phone`。已登记的手机号或同名登录账号返回 409。两个患者注册入口均在创建用户和档案前校验手机号和注册验证码，验证码不可用于重置密码。验证码错误或缺失返回 400，错误 5 次作废。模拟短信不可用时，发码与患者注册返回 403。员工申请仍走人工审核。
-- 找回发码向 `/auth/patient-sms` 只传 `phone`。仅对 sys_user.phone 唯一匹配的已启用、非待审患者开放，档案中的联系电话不参与匹配。格式错误、号码不唯一或账号不符合条件均返回 400。
+- 找回发码向 `/auth/patient-sms` 只传 `phone`。仅对 sys_user.phone 唯一匹配的已启用、非待审 PATIENT、DOCTOR、CASHIER、PHARMACIST、TECH 开放。ADMIN 禁止短信重置，档案中的联系电话不参与匹配。格式错误、号码不唯一或账号不符合条件均返回 400。
 - 成功返回 `demoCode`（6 位数字字符串）、`expiresInSeconds`（300）和 `resendAfterSeconds`（60）。冷却期重复申请返回 429，data 为剩余秒数。验证码只在服务进程内短期保留，重新发送覆盖上次验证码，重启失效。
 - 重置提交 `phone`、`code`、`password`。校验账号、凭据版本和有效期，密码规则同注册。错误 5 次作废，成功后原验证码、原登录会话和之前发放的管理员重置码失效。响应中的 `username` 用于回填登录框，不自动登录。与管理员重置码互不通用。
 
@@ -84,7 +87,7 @@
 | POST | `/api/v1/doctor/records` | 保存/更新电子病历 | DOCTOR |
 | POST | `/api/v1/doctor/prescriptions` | 开具电子处方（**内部强制先调 `/audit` 前置审方引擎**；若命中 `BLOCK` 返回 `422`） | DOCTOR |
 | POST | `/api/v1/doctor/exam-orders` | 开具多项检查单（**内部自动调用 DAG 智能调度引擎计算最优路线**） | DOCTOR |
-| POST | `/api/v1/doctor/registrations/{regId}/finish` | 完成本次接诊 | DOCTOR |
+| POST | `/api/v1/doctor/registrations/{regId}/finish` | 转入检查或完成本次接诊 | DOCTOR |
 
 ## 4 收费结算与药房管理 (`龚宇瀚` · `feat/gongyuhan-billing-pharmacy`)
 | 方法 | 路径 | 说明 | 权限 |
@@ -101,9 +104,9 @@
 ## 5 核心创新引擎 (`李青原` · `feat/lqy-core-engine`)
 | 方法 | 路径 | 说明 | 权限 |
 | :--- | :--- | :--- | :--- |
-| POST | `/api/v1/audit/prescription` | 前置合理用药审方预检（返回 `PASS`/`WARN`/`BLOCK` + 命中规则明细 + 耗时 `ms`） | DOCTOR/PHARMACIST/ADMIN |
+| POST | `/api/v1/audit/prescription` | 前置合理用药审方预检（返回 `PASS`/`WARN`/`BLOCK` + 命中规则明细 + 耗时 `ms`） | DOCTOR/ADMIN |
 | POST | `/api/v1/scheduling/optimize` | 多项检查 DAG 智能调度（传入 `examCodes[]` + 可选实时队列覆盖，返回 `naiveOrder`, `optimizedOrder`, `naiveMinutes`, `optimizedMinutes`, `savedMinutes`, 每步步行/等待/原因） | 已登录 |
-| GET  | `/api/v1/scheduling/exam-orders/{orderId}` | 查询某张检查单的智能就诊路线图 | 已登录 |
+| GET  | `/api/v1/scheduling/exam-orders/{orderId}` | 查询检查路线与已发布的逐项报告 | ADMIN/开单医生/患者本人 |
 | GET  | `/api/v1/scheduling/exam-items` | 查询检查目录与医学 DAG 依赖边 | 已登录 |
 
 ## 6 运营决策看板与答辩演示 (`张扬` · `feat/zhangyang-analytics-demo`)
@@ -134,7 +137,7 @@
 
 - `onDutyStatus` 是当前账号的打卡状态。医生工作站初始化或重新进入时从 `GET /auth/me` 读取最新值。仅医生可向 `POST /doctor/duty-status` 提交 `{"onDutyStatus":"PAUSED"}`，可选值为 `ON_DUTY`、`PAUSED`、`OFF_DUTY`。打卡成功后按响应刷新按钮，暂停或离岗时不得叫号。若另一窗口改变了状态，叫号返回 409 后重查打卡状态和队列。
 - `id` 是账号 ID，`patientId` 是该账号关联的档案 ID。员工和未绑定档案的账号返回 `patientId: null`。患者端缺少绑定时提示核对档案并停止挂号，不能用账号 ID 代替。员工代挂须先按权限检索并选定档案。
-- 患者只能读写本人档案。收费员可以检索与建档，不能读取详情、修改档案或读取历史。管理员与医生可以读取和修改。用户列表与新增员工响应不承诺会话专用字段。
+- 患者只能读写本人档案。收费员可以检索与建档，不能读取详情、修改档案或读取历史。管理员保留全院检索和维护权限。医生读写受接诊关系约束。用户列表与新增员工响应不承诺会话专用字段。
 - `PUT /patients/{id}` 要求 `name`、`gender`，性别取 `MALE`、`FEMALE` 或 `OTHER`。过敏标签可用中英文逗号分隔，传空字符串清空。保存后重新查询队列并重新审方，不能沿用旧结果。
 
 ```ts
@@ -148,6 +151,10 @@ async function saveMyProfile(update: PatientUpdate) {
 ```
 
 ### 7.2 挂号、医生队列与收费
+
+排班返回 doctorOnDutyStatus。ON_DUTY、PAUSED、OFF_DUTY 分别显示在岗接诊、暂停接诊、未打卡。医生上班时今日开放排班总余号为 0 会收到放号提示。
+
+同一患者按 work_date 与 time_slot 跨科室、跨排班防重。挂号事务先锁患者档案，已有 WAITING（含未缴费）、IN_CONSULT、WAIT_EXAM 或 RETURN_WAIT 时返回 409「该患者在本日此时段已有有效挂号，请先完成就诊或退号」。退号、完诊后释放该时段限制。叫号时再次锁定患者，已有其他进行中接诊返回 409。医生仅可查看和处理本科室分给本人的挂号。队列在前台每 10 秒刷新一次，页面重新可见或获得焦点时立即刷新。
 
 1. `POST /registrations` 传入 `{"patientId":1,"scheduleId":1}`。成功后挂号为 `WAITING`，生成一笔 `REG/UNPAID`。待缴窗口可见，医生此时不能叫号。
 2. 从 `GET /billing/pending` 获取账单 ID。向 `POST /billing/{billId}/pay` 提交 `{"payMethod":"MOCK_CASH"}`。只模拟实训支付。挂号费支付后，当天对应医生才看得到这条待诊记录。1 号排班对应 `dr_zhang`，3 号排班对应 `dr_li`。
@@ -168,7 +175,7 @@ async function saveMyProfile(update: PatientUpdate) {
 ### 7.3 审方与前端错误处理
 
 - `POST /audit/prescription` 是预检。成功请求以 HTTP 200 返回 `status`、`hits` 和 `elapsedMs`，即使 `status` 为 `BLOCK` 也不保存处方、不生成账单、不累计拦截次数。
-- `POST /doctor/prescriptions` 必须重新审方。请求示例为 `{"regId":1,"items":[{"drugId":1,"qty":1,"dosageUsage":"实训演示"}]}`。正式阻断以 HTTP 422 返回命中数组，保留 `AUDIT_BLOCKED` 记录，不生成账单。放行和仅预警都返回 `{prescription,audit}` 并生成一笔 `RX` 待付单。预警不需要再次提交。
+- `POST /doctor/prescriptions` 必须重新审方。请求示例为 `{"regId":1,"items":[{"drugId":1,"qty":1,"dosageUsage":"实训演示"}]}`。正式阻断以 HTTP 422 返回命中数组，保留 `AUDIT_BLOCKED` 记录，不生成账单。放行和仅预警都返回 `{prescription,audit}`，状态为 PENDING_REVIEW。药师审核通过后才生成 RX 账单。
 - `get<T>`、`post<T>`、`put<T>` 成功时返回解包后的数据，失败时抛 `ApiError`。原始明细保留在 `error.data`。
 
 | HTTP 与业务码 | `error.action` | 页面行为 |
@@ -186,6 +193,22 @@ async function saveMyProfile(update: PatientUpdate) {
 | `POST /scheduling/simulate-queue` | 管理员、医生、收费员，`{"deptId":5,"currentQueueCount":25}` | 修改启用检查室的当前人数，取值为 0–10000 的整数。成功后重查检查目录和看板，不改写历史路线 |
 | `POST /doctor/exam-orders` | 接诊医生，传入 `regId` 和 `examCodes` | 使用当前数据库队列计算，返回含三项耗时的订单并创建 `EXAM` 账单。待付期间可以预览路线 |
 | `GET /scheduling/exam-orders/{orderId}` | 已登录，患者只可查看本人 | 按 `stepOrder` 返回创建时保存的 `SavedStep[]`，没有试算专用的 `prepMinutes`，不重新计算 |
+
+### 7.4.1 检查目录和本人实时路线
+
+团队库在启动时只补缺失的基础配置。新增 exam_item.category、exam_schedule_plan.input_order 和 finished_at。存量单没有记录医生勾选顺序，按原有步骤排序。模板共 9 类 60 项，其中血液检验 10 项、体液及其他检验 5 项、超声 9 项、计算机断层扫描 7 项、磁共振 5 项、放射 6 项、心电及心功能 5 项、内镜 4 项、专科 9 项。价格、耗时、前置条件和常用项用于课程实训。
+
+| 接口 | 权限 | 规则 |
+|---|---|---|
+| GET /admin/exams | 管理员 | 返回全部项目、依赖与启用的检查室。医生开单使用 GET /scheduling/exam-items，只展示启用项目 |
+| POST /admin/exams | 管理员 | 新增时不传 id。编辑须传 id，编码 examCode 不可变。提供 name、category、deptId、durationMinutes、prepMinutes、requiresFasting、price、enabled 及完整的 prerequisites 数组。每个条件含 beforeExamCode、minGapMinutes、reason。拒绝循环、重复及无效依赖。同单同时开具时才应用依赖。未完单限制更改地点和前置条件。停用不删除原单 |
+| GET /scheduling/my-route | 患者 | 从登录态解析本人，不接受指定患者或模拟人数。返回 plan、rooms、unpaid、fasting。无待检查项目时 plan 为空。未付费单仅提示缴费，支付后跨单汇总，完成后移出。每 10 秒和切回前台刷新 |
+| GET /scheduling/queue | 管理员 | 按缴费时间、账单编号及步骤查询已缴费待检查明细 |
+| POST /scheduling/queue/{id}/complete | 管理员 | 管理员补录须传 {"text":"实训检查报告"}。id 为明细编号。核对前置项目和最小间隔后将明细标为 DONE。最后一项完成时整单改为 DONE。禁止重复确认 |
+
+检查费缴清视为进入各相关检查室的业务队列，未接入现场签到设备。前方人数按同室更早缴费、未完成的其他患者去重，等待工作量按其未完成项目时长合计。同一时刻对比医生开单顺序与满足同单依赖、间隔、准备时间、步行时间的推荐路线。大组合采用有搜索预算的剪枝求解。传统顺序仅作比较。已保存的开单时估计不随实时队列改写。
+
+管理员保留原有模拟试算和队列调整。模拟人数不进入患者的实时路线。以下默认耗时为演示库对照数据。
 
 默认四项检查的传统耗时为 157 分钟，推荐耗时为 117 分钟。固定采血 6 人、B 超 12 人、心电图 1 人时，将 CT 从 10 人调至 25 人可以观察到 CT 与 B 超的顺序交换。
 
@@ -251,3 +274,23 @@ async function saveMyProfile(update: PatientUpdate) {
 草稿的 s、o、a、p 依次为患者自述、客观体征、待评估事项与计划。诊断由医生填写，复核后才调用原病历保存接口。规则和模板仅供实训，不能用于实际诊断。缺少配置或模型超时会使用本地规则。外部模型只补充待核对的追问，不参与优先级、审方或处方决策。模型配置见[启动指南](QUICKSTART.md)。
 
 医生在全景页只能根据挂号及医嘱查看相关费用，不调用结算账单或营收接口。每次更换档案重新装载，抽屉最小化保留当前页面内草稿，关闭、切换患者或离页即丢弃未保存内容。
+
+## 9 六角色门诊流转
+
+以下路径以 `/api/v1` 为前缀。每次就诊以挂号 ID 关联，检查和处方按各自单据推进。检查室、患者、审核人均由服务端核实，客户端不能指定签发人。
+
+| 方法与路径 | 访问角色 | 请求和结果 |
+|---|---|---|
+| GET /scheduling/journey | 患者 | 只返回本人 visits、exams、prescriptions。挂号费与诊疗状态分开。检查含地点、报告、签发人和完成时间，处方排除已撤销、被替换和被拦截的版本 |
+| GET /scheduling/tech/queue | 医技人员 TECH | 按缴费时间列出本人检查室的已付项目，含明细 id、患者姓名、单号、项目、状态和叫号人编号 |
+| POST /scheduling/tech/{id}/call | 医技人员 | 空对象。检查前置约束和间隔，通过后将 PENDING 改为 CALLED |
+| POST /scheduling/tech/{id}/report | 原叫号医技人员 | {"text":"虚构实训报告"}，非空且最多 2000 字符。保存报告和签发时间并置为 DONE，不能重复发布 |
+| GET /pharmacy/reviews | 药师 | 返回待审处方数组。每条含 context、prescription 和 items，展示姓名、就诊卡号、过敏史、诊断、开方医生、药品与用法 |
+| POST /pharmacy/reviews/{id} | 药师 | {"approve":true,"reason":""}，审核意见最多 500 字符。退回必须填原因。仅 PENDING_REVIEW 可审核，重复处理返回 409 |
+| GET /pharmacy/reviews/returned/{regId} | 本次接诊医生 | 查询 RETURNED 处方、审核意见和原明细 |
+| POST /pharmacy/reviews/returned/{regId}/{id}/cancel | 本次接诊医生 | 空对象，撤销一张已退回处方，不产生账单 |
+
+- TECH 通过员工申请绑定一个启用的 EXAM 科室。只能访问本人身份、科室列表和医技工作台，不能读患者档案、收费或药房数据。
+- 医生结束本次接诊时有未完成检查则转入 WAIT_EXAM。每张申请单全部完成才置 DONE，同次就诊的最后一单完成后转 RETURN_WAIT。医生跨日也可叫回原挂号，不重复占用号源或收取挂号费。检查未完成时提交新处方返回 409。
+- 药师通过后转 PENDING_PAY 并在同一事务生成一张账单。退回转 RETURNED，已完诊挂号重新进入原医生队列。医生通过 POST /doctor/prescriptions 传入原单编号 replacesId 和完整明细，重新执行前置审方。新单通过预检后旧单转 REPLACED。未处理退方禁止完诊。
+- 已缴费的 PAID 处方进入发药队列，响应另含 patientName 和 patientNo。确认发药成功转 DISPENSED。既有账单仍按原支付、发药状态继续处理。

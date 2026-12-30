@@ -1,18 +1,19 @@
 import axios from 'axios'
 
-export type Role = 'ADMIN' | 'DOCTOR' | 'CASHIER' | 'PHARMACIST' | 'PATIENT'
+export type Role = 'TECH' | 'ADMIN' | 'DOCTOR' | 'CASHIER' | 'PHARMACIST' | 'PATIENT'
 export type DutyStatus = 'ON_DUTY' | 'PAUSED' | 'OFF_DUTY'
 export type User = {
   id: number
   realName: string
   username: string
   role: Role
+  deptId?: number | null
   onDutyStatus: DutyStatus
   // 由服务端按当前账号解析，绝不能用 sys_user.id 代替档案 ID。
   patientId: number | null
 }
 export type Session = { token: string; user: User; patientId: number | null }
-export type Patient = { id: number; name: string; patientNo: string; allergyTags: string | null }
+export type Patient = { canDetail?: boolean; phone?: string | null; activeSlotsToday?: string[]; id: number; name: string; patientNo: string; allergyTags: string | null }
 export type PatientUpdate = {
   name: string
   gender: 'MALE' | 'FEMALE' | 'OTHER'
@@ -33,7 +34,7 @@ export type DoctorQueueItem = {
   doctorId: number
   queueNumber: number
   regFee: number
-  status: 'WAITING'
+  status: 'WAITING' | 'RETURN_WAIT'
   triagePriority: 'NORMAL' | 'URGENT' | 'PRIORITY'
   checkedInAt: string
 }
@@ -135,6 +136,7 @@ export function normalizeCongestion(row: Congestion) {
 }
 export type DailyRevenue = { day: string; bizType: 'REG' | 'RX' | 'EXAM'; amount: number }
 export type Drug = {
+  pharmacyType: 'WEST' | 'TCM'
   id: number
   name: string
   unit: string
@@ -165,6 +167,11 @@ export type Room = {
 }
 export type Catalog = {
   items: {
+    id: number
+    category: string
+    enabled: boolean
+    price: number
+    prepMinutes: number
     examCode: string
     name: string
     deptId: number
@@ -205,6 +212,8 @@ export type Plan = {
 }
 // 查询已存路线只返回落库的步骤，不包含试算专有的 prepMinutes。
 export type SavedStep = Omit<Step, 'prepMinutes'> & {
+  reportText?: string
+  finishedAt?: string
   id: number
   examOrderId: number
   status: string

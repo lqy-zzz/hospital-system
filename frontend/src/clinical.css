@@ -166,6 +166,9 @@
   font-weight: 500;
 }
 .topbar .clinic {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   border-left: 1px solid #ffffff52;
   padding-left: 21px;
 }

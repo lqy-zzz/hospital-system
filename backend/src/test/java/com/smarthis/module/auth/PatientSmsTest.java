@@ -62,6 +62,27 @@ class PatientSmsTest extends IntegrationTest {
     }
 
     @Test
+    void domainForwardingNeedsTrainingAndLoopbackAndSwitch() {
+        for (String profile : java.util.List.of("team", "test", "dev")) {
+            var env =
+                    new MockEnvironment()
+                            .withProperty("server.address", "127.0.0.1")
+                            .withProperty("smarthis.demo-sms", "true");
+            env.setActiveProfiles(profile);
+            var req = new MockHttpServletRequest();
+            req.setRemoteAddr("127.0.0.1");
+            req.setServerName("clinic.example.test");
+            assertThat(new PatientSmsAccess(env).available(req)).isEqualTo(!profile.equals("dev"));
+            req.setRemoteAddr("192.0.2.20");
+            req.addHeader("X-Forwarded-For", "127.0.0.1");
+            assertThat(new PatientSmsAccess(env).available(req)).isFalse();
+            env.setProperty("smarthis.demo-sms", "false");
+            req.setRemoteAddr("::1");
+            assertThat(new PatientSmsAccess(env).available(req)).isFalse();
+        }
+    }
+
+    @Test
     void noSimulationByDefaultOnPersistentDatabaseOrExposedAddress() {
         var env =
                 new MockEnvironment()

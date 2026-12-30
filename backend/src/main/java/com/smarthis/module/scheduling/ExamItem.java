@@ -12,6 +12,7 @@ public class ExamItem {
     public Long id;
 
     public String examCode;
+    public String category;
     public String name;
     public Long deptId;
     public Integer durationMinutes;

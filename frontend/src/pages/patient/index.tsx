@@ -20,6 +20,7 @@ import { ApiError, get, post, put, type PatientUpdate, type User } from '../../a
 
 type Gender = 'MALE' | 'FEMALE' | 'OTHER'
 type PatientSummary = {
+  canDetail?: boolean
   id: number
   patientNo: string
   name: string
@@ -65,6 +66,7 @@ type PrescriptionRow = {
   createdAt: string
 }
 type ExamOrderRow = {
+  doctorId: number
   id: number
   orderNo: string
   regId: number
@@ -165,12 +167,17 @@ function blankForm(): FormFields {
 
 const genderLabel: Record<Gender, string> = { MALE: '男', FEMALE: '女', OTHER: '其他' }
 const regStatus: Record<string, { label: string; tone: string }> = {
+  WAIT_EXAM: { label: '待检查', tone: 'pf-info' },
+  RETURN_WAIT: { label: '待复诊', tone: 'pf-info' },
   WAITING: { label: '待叫号', tone: 'pf-warn' },
   IN_CONSULT: { label: '接诊中', tone: 'pf-info' },
   COMPLETED: { label: '已诊毕', tone: 'pf-success' },
   CANCELLED: { label: '已退号', tone: 'pf-muted' },
 }
 const rxStatus: Record<string, { label: string; tone: string }> = {
+  PENDING_REVIEW: { label: '待药师审方', tone: 'pf-info' },
+  RETURNED: { label: '药师退回', tone: 'pf-warn' },
+  REPLACED: { label: '已重开', tone: 'pf-muted' },
   AUDIT_BLOCKED: { label: '审方阻断 · 不可支付/发药', tone: 'pf-danger' },
   PENDING_PAY: { label: '待缴费', tone: 'pf-warn' },
   PAID: { label: '已缴费 · 待发药', tone: 'pf-info' },
@@ -332,7 +339,7 @@ export default function Page({ user, creating = false }: { user: User; creating?
           setHistory(h)
           return
         }
-        if (fresh.role === 'ADMIN' || fresh.role === 'DOCTOR' || fresh.role === 'CASHIER') {
+        if (fresh.role === 'ADMIN' || fresh.role === 'DOCTOR') {
           const rows = await fetchList('')
           if (!cancelled) setList(rows)
         }
@@ -355,7 +362,7 @@ export default function Page({ user, creating = false }: { user: User; creating?
     setError('')
     setNotice('')
     try {
-      setList(await fetchList(keyword))
+      setList(me.role === 'CASHIER' && !keyword.trim() ? [] : await fetchList(keyword))
     } catch (err) {
       setError(describe(err))
     } finally {
@@ -492,6 +499,12 @@ export default function Page({ user, creating = false }: { user: User; creating?
               <h2>
                 <Search size={17} /> 检索患者档案
               </h2>
+              {me.role !== 'ADMIN' && (
+                <p className="hint mb-2">
+                  {me.role === 'DOCTOR' && '默认仅显示本人候诊或接诊患者。'}
+                  请按姓名、就诊卡号或手机号精确检索。
+                </p>
+              )}
               <form className="pf-search" onSubmit={doSearch}>
                 <input
                   className="pf-input"
@@ -517,16 +530,18 @@ export default function Page({ user, creating = false }: { user: User; creating?
                           {row.phone ? ` · ${row.phone}` : ''}
                           {row.idCardMasked ? ` · 证件 ${row.idCardMasked}` : ''}
                         </div>
-                        <div style={{ marginTop: 6 }}>
-                          <AllergyBadge tags={row.allergyTags} />
-                        </div>
+                        {row.allergyTags != null && (
+                          <div style={{ marginTop: 6 }}>
+                            <AllergyBadge tags={row.allergyTags} />
+                          </div>
+                        )}
                       </div>
-                      {canDetail && (
+                      {canDetail && row.canDetail !== false && (
                         <button className="textlink" onClick={() => chart(row.id)}>
                           患者全景
                         </button>
                       )}
-                      {canDetail ? (
+                      {canDetail && row.canDetail !== false ? (
                         <button
                           className="pf-btn"
                           type="button"
@@ -536,7 +551,9 @@ export default function Page({ user, creating = false }: { user: User; creating?
                           维护档案
                         </button>
                       ) : (
-                        <span className="pf-badge pf-muted">仅检索/建档</span>
+                        <span className="pf-badge pf-muted">
+                          {me.role === 'DOCTOR' ? '无接诊关系，仅供核对' : '仅检索/建档'}
+                        </span>
                       )}
                     </div>
                   ))
@@ -775,7 +792,7 @@ export default function Page({ user, creating = false }: { user: User; creating?
                               <p className="pf-quote">
                                 创建 {formatTime(r.createdAt)}
                                 {r.naiveMinutes != null && r.optimizedMinutes != null
-                                  ? ` · 传统 ${r.naiveMinutes} 分钟 → 推荐 ${r.optimizedMinutes} 分钟`
+                                  ? ` · 开单时预计 · 传统 ${r.naiveMinutes} 分钟 → 推荐 ${r.optimizedMinutes} 分钟`
                                   : ''}
                               </p>
                             </div>

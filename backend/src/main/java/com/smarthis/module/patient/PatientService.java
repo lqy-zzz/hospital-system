@@ -29,7 +29,9 @@ public interface PatientService {
             LocalDate birthDate,
             String phone,
             String idCardMasked,
-            String allergyTags) {}
+            String allergyTags,
+            boolean canDetail,
+            List<String> activeSlotsToday) {}
 
     record History(
             List<Registration> registrations,
