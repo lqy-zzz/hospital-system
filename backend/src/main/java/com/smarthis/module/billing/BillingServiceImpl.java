@@ -5,6 +5,7 @@ import static com.smarthis.common.BusinessException.*;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.smarthis.common.*;
 import com.smarthis.module.patient.*;
+import com.smarthis.module.resource.ClinicScope;
 
 import jakarta.validation.constraints.*;
 
@@ -32,8 +33,17 @@ public class BillingServiceImpl implements BillingService {
         this.db = db;
     }
 
+    private QueryWrapper<BillingRecord> scope(Long deptId) {
+        var query = new QueryWrapper<BillingRecord>();
+        if (deptId != null)
+            query.apply(
+                    "reg_id in (select id from registration where dept_id={0})",
+                    ClinicScope.resolve(db, deptId));
+        return query;
+    }
+
     @Override
-    public List<BillingRecord> pending(Long patientId) {
+    public List<BillingRecord> pending(Long patientId, Long deptId) {
         if (Actor.is("PATIENT"))
             patientId =
                     found(
@@ -42,7 +52,7 @@ public class BillingServiceImpl implements BillingService {
                                                     .eq("user_id", Actor.id())))
                             .id;
         return bills.selectList(
-                new QueryWrapper<BillingRecord>()
+                scope(deptId)
                         .eq("status", "UNPAID")
                         .notInSql("reg_id", "select id from registration where status='CANCELLED'")
                         .eq(patientId != null, "patient_id", patientId)
@@ -113,13 +123,9 @@ where id=? and status='UNPAID'
     }
 
     @Override
-    public Summary records() {
+    public Summary records(Long deptId) {
         var today = LocalDate.now().atStartOfDay();
-        var records =
-                bills.selectList(
-                        new QueryWrapper<BillingRecord>()
-                                .isNotNull("paid_at")
-                                .orderByDesc("paid_at"));
+        var records = bills.selectList(scope(deptId).isNotNull("paid_at").orderByDesc("paid_at"));
         var byOrder = new java.util.HashMap<Long, BillingRecord>();
         for (var bill : records) if ("EXAM".equals(bill.bizType)) byOrder.put(bill.bizId, bill);
         if (!byOrder.isEmpty())

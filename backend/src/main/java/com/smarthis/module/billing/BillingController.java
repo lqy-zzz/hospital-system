@@ -18,8 +18,10 @@ public class BillingController {
 
     @GetMapping("/pending")
     @PreAuthorize("hasAnyRole('CASHIER','PATIENT','ADMIN')")
-    public Result<?> pending(@RequestParam(required = false) Long patientId) {
-        return Result.ok(service.pending(patientId));
+    public Result<?> pending(
+            @RequestParam(required = false) Long patientId,
+            @RequestParam(required = false) Long deptId) {
+        return Result.ok(service.pending(patientId, deptId));
     }
 
     @PostMapping("/{billId}/pay")
@@ -31,7 +33,7 @@ public class BillingController {
 
     @GetMapping("/records")
     @PreAuthorize("hasAnyRole('CASHIER','ADMIN')")
-    public Result<?> records() {
-        return Result.ok(service.records());
+    public Result<?> records(@RequestParam(required = false) Long deptId) {
+        return Result.ok(service.records(deptId));
     }
 }

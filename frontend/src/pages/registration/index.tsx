@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   CalendarDays,
   CheckCircle2,
@@ -159,7 +159,15 @@ function PayNow() {
   )
 }
 
-export default function RegistrationPage({ user, clinic = 0 }: { user: User; clinic?: number }) {
+export default function RegistrationPage({
+  user,
+  clinic = 0,
+  onClinicChange,
+}: {
+  user: User
+  clinic?: number
+  onClinicChange?: (id: number) => void
+}) {
   const isPatient = user.role === 'PATIENT'
   const isAdmin = user.role === 'ADMIN'
   const cashier = user.role === 'CASHIER'
@@ -362,6 +370,7 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
           ...prev,
           deptId:
             prev.deptId ||
+            (clinic ? String(clinic) : '') ||
             String(list.find((d) => d.enabled && d.deptType === 'OUTPATIENT')?.id ?? ''),
         }))
       }
@@ -395,15 +404,33 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
     await loadSchedules(next, deptId)
   }
 
-  async function selectDept(next: number | null) {
+  function syncDepartment(next: number | null) {
     setDeptId(next)
+    if (!isPatient) {
+      setConfirmCancelId(null)
+      setReceipt((prev) => (next && prev?.reg.deptId !== next ? undefined : prev))
+      if (isAdmin && next)
+        setForm((prev) =>
+          prev.deptId === String(next) ? prev : { ...prev, deptId: String(next), doctorId: '' },
+        )
+      onClinicChange?.(next ?? 0)
+    }
+  }
+  useLayoutEffect(() => {
+    if (isPatient || (deptId ?? 0) === clinic || busy || loading) return
+    void selectDept(clinic || null)
+  }, [clinic, busy, loading])
+  async function selectDept(next: number | null) {
+    syncDepartment(next)
+    setNotice('')
     setError('')
     await loadSchedules(date, next)
   }
 
   async function resetFilters() {
     setDate(initialDate)
-    setDeptId(null)
+    syncDepartment(null)
+    setNotice('')
     setForm((prev) => ({ ...prev, workDate: initialDate }))
     setError('')
     await loadSchedules(initialDate, null)
@@ -510,7 +537,7 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
       )
       // 新排班可能不属于当前筛选日期/科室，切到该排班所属范围再刷新，避免「建了却看不到」
       setDate(created.workDate)
-      setDeptId(created.deptId)
+      syncDepartment(created.deptId)
       setForm((prev) => ({ ...prev, workDate: created.workDate }))
       await loadSchedules(created.workDate, created.deptId)
     } catch (e) {
@@ -520,11 +547,13 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
     }
   }
 
-  const records = isPatient ? mine : issued.filter((reg) => reg.patientId === patient?.id)
+  const patientRecords = isPatient ? mine : issued.filter((reg) => reg.patientId === patient?.id)
+  const records =
+    isPatient || !deptId ? patientRecords : patientRecords.filter((reg) => reg.deptId === deptId)
   function hasConflict(slot: Slot) {
     if (cashier && slot.workDate === initialDate)
       return patient?.activeSlotsToday?.includes(slot.timeSlot) ?? false
-    return records.some(
+    return patientRecords.some(
       (r) =>
         (r.status === 'WAITING' ||
           r.status === 'IN_CONSULT' ||

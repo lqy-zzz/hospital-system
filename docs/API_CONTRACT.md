@@ -230,6 +230,13 @@ async function saveMyProfile(update: PatientUpdate) {
 
 **扩展统计字段**　旧版响应不含预警数和累计省时。共享 `Overview` 兼容以下可选字段 `warned`、`totalSavedMinutes`、`generatedAt`（本地 ISO 日期时间）。预警数按当日正式处方最终状态 `WARN` 计数，累计省时与平均值取同一检查单集合求和。暂缺字段显示「暂无数据」。分时挂号量可按挂号创建时间分桶，不能当成历史队列长度。当前科室表只保存即时快照，分时队列应使用真实采样并标注采样窗口。样本不足时不提供预测，新增存储需组长统一评审。
 
+**门诊科室筛选**
+
+- `GET /analytics/overview`、`/analytics/dept-congestion`、`/analytics/daily-revenue`、`/billing/pending` 和 `/billing/records` 支持可选的 `deptId`。管理员可筛选以上全部接口，收费员可筛选账单和公开拥堵信息。省略参数表示全部范围。显式指定非正数、停用、不存在或非门诊科室返回 400。角色没有接口或筛选权限返回 403。
+- 账单、处方、检查单按原挂号单的 `dept_id` 归属，检查执行科室、收款人、发药窗口不改变归属。待缴账单可叠加 `patientId`。退费明细保留，今日实收与趋势仅计已收款净额。患者只能查看自己的待缴账单，不能指定科室。
+- 概览返回 `deptId`、`waiting`（已缴挂号费的今日待诊及待复诊患者去重）、`inConsult`（接诊中人次）、`completed`（今日诊毕人次）。今日有效挂号按创建时间统计，排除已退号和已删除患者。仅全院概览提供 `lowStock`。医生的概览限定所属门诊，无营收金额或全院库存，七日营收接口仅管理员可访问。
+- 医生看板查询本科室拥堵，禁止跨门诊。为兼容检查调度，医生不指定科室读取拥堵时同时获得检查室的匿名队列。其他角色不指定科室仍可按原权限读取公共队列。筛选不授予跨科接诊、患者档案或管理权限。
+
 **拥堵预测兼容**　对 `GET /analytics/dept-congestion` 的数组调用 `rows.map(normalizeCongestion)`。旧响应保留即时数据并返回空样本和空预测。扩展响应的 `recentSamples` 每点包含 `sampledAt` 和 `queue`，如提供 `sampleCount` 须与数组长度一致。仅当服务端 `forecastAvailable=true`、至少 3 点且 `sampleWindowSeconds ≥ 20`、`forecast` 依次含第 1、2 小时的有效人数与等待分钟数时展示预测。当前和预测负荷率均向下取整。服务端应按科室和时间间隔采样，避免多个窗口轮询挤掉历史。
 
 管理员重置只恢复种子队列、3 号排班余量和布洛芬库存，保留业务记录。不会重设过敏标签或排班日期。连续演示按前后增量核账。

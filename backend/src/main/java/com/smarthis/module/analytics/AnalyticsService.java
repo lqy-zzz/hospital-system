@@ -7,13 +7,17 @@ import java.util.*;
 
 public interface AnalyticsService {
     record Overview(
+            Long deptId,
+            long waiting,
+            long inConsult,
+            long completed,
             long registrations,
             BigDecimal revenue,
             long blocked,
             long warned,
             long totalSavedMinutes,
             BigDecimal averageSavedMinutes,
-            long lowStock,
+            Long lowStock,
             boolean demoData,
             LocalDateTime generatedAt) {}
 
@@ -47,11 +51,11 @@ public interface AnalyticsService {
             List<QueueSample> recentSamples,
             List<ForecastPoint> forecast) {}
 
-    Overview overview();
+    Overview overview(Long deptId);
 
-    List<Congestion> congestion();
+    List<Congestion> congestion(Long deptId);
 
-    List<DailyRevenue> revenue();
+    List<DailyRevenue> revenue(Long deptId);
 
     String reset();
 }

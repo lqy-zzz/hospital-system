@@ -25,6 +25,15 @@ def click(page, name):
     button(page, name).first.click()
 
 
+def select_clinic(page, name):
+    click(page, "筛选门诊科室")
+    scope = page.locator("dialog[open]")
+    if name != "全部门诊":
+        scope.get_by_label("搜索门诊科室").fill(name)
+    click(scope, name)
+    expect(button(page, "筛选门诊科室")).to_contain_text(name)
+
+
 def login(page, name, pw):
     page.locator("#username").fill(name)
     page.locator("#password").fill(pw)
@@ -142,6 +151,13 @@ with sync_playwright() as w:
         print(label, "新账号登录通过")
 
     patient, doctor, cashier, pharmacist, ecg, ct = pages
+    for member in (patient, doctor, pharmacist, ecg, ct):
+        expect(button(member, "筛选门诊科室")).to_have_count(0)
+    expect(patient.get_by_label("本人所属科室")).to_have_count(0)
+    expect(doctor.get_by_label("本人所属科室")).to_contain_text(clinic)
+    expect(pharmacist.get_by_label("本人所属科室")).to_contain_text("药房")
+    expect(ecg.get_by_label("本人所属科室")).to_contain_text("心电")
+    expect(ct.get_by_label("本人所属科室")).to_contain_text("CT")
     for tech in (ecg, ct):
         expect(button(tech, "上班打卡")).to_be_enabled()
         click(tech, "上班打卡")
@@ -188,6 +204,38 @@ with sync_playwright() as w:
     patient.screenshot(path=out / "booked.png", full_page=True)
     pay(patient)
     print("医生审核自动排班、患者挂号和自助缴费通过")
+    menu(admin, "运营指挥台")
+    select_clinic(admin, clinic)
+    expect(admin.locator(".ana-kpi").filter(has_text="当前候诊").locator("strong")).to_have_text("1")
+    expect(admin.locator(".ana-kpi").filter(has_text="今日有效挂号").locator("strong")).to_have_text("1")
+    expect(admin.locator(".ana-dept-code")).to_have_count(1)
+    expect(admin.locator("main")).not_to_contain_text("低库存药品预警")
+    expect(admin.locator(".ana-chart-congestion svg")).to_be_visible()
+    admin.screenshot(path=out / "clinic-dashboard.png", full_page=True)
+    click(admin, "筛选门诊科室")
+    admin.screenshot(path=out / "clinic-selector.png")
+    click(admin.locator("dialog[open]"), "呼吸内科")
+    expect(admin.locator(".ana-kpi").filter(has_text="今日有效挂号").locator("strong")).to_have_text("0")
+    menu(admin, "收费结算")
+    expect(admin.locator("main")).to_contain_text("暂无收款记录")
+    select_clinic(admin, "全部门诊")
+    expect(admin.locator("main tbody tr")).to_have_count(1)
+    select_clinic(cashier, "呼吸内科")
+    expect(cashier.locator("main")).to_contain_text("暂无收款记录")
+    menu(cashier, "挂号与排班")
+    expect(cashier.get_by_label("门诊科室筛选")).to_have_value("1")
+    cashier.get_by_label("门诊科室筛选").select_option(label=clinic)
+    expect(button(cashier, "筛选门诊科室")).to_contain_text(clinic)
+    menu(cashier, "收费结算")
+    expect(cashier.locator("main tbody tr")).to_have_count(1)
+    cashier.screenshot(path=out / "clinic-cashier.png", full_page=True)
+    select_clinic(cashier, "全部门诊")
+    menu(doctor,"运营指挥台")
+    expect(doctor.locator(".ana-kpi").filter(has_text="当前候诊").locator("strong")).to_have_text("1")
+    expect(doctor.locator(".ana-dept-code")).to_have_count(1)
+    expect(doctor.locator("main")).not_to_contain_text("今日实收金额")
+    menu(doctor,"门诊服务队列")
+    print("六角色科室范围、看板、收费和挂号双向联动通过")
     menu(pharmacist, "药房发药")
     pharmacist.get_by_text("新增药品", exact=True).click()
     form = pharmacist.locator("details form")

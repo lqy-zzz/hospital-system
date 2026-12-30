@@ -57,7 +57,15 @@ function percentWidth(value: number) {
   return `${Math.max(4, Math.min(100, value))}%`
 }
 
-export default function AnalyticsPage({ user }: { user: User }) {
+export default function AnalyticsPage({
+  user,
+  clinic = 0,
+  scopeName,
+}: {
+  user: User
+  clinic?: number
+  scopeName?: string
+}) {
   const [overview, setOverview] = useState<Overview | null>(null)
   const [congestion, setCongestion] = useState<Congestion[]>([])
   const [revenue, setRevenue] = useState<DailyRevenue[]>([])
@@ -77,9 +85,9 @@ export default function AnalyticsPage({ user }: { user: User }) {
     else setLoading(true)
     try {
       const [nextOverview, nextCongestion, nextRevenue] = await Promise.all([
-        analyticsApi.overview(),
-        analyticsApi.congestion(),
-        admin ? analyticsApi.revenue() : Promise.resolve([]),
+        analyticsApi.overview(clinic),
+        analyticsApi.congestion(admin ? clinic : (user.deptId ?? 0)),
+        admin ? analyticsApi.revenue(clinic) : Promise.resolve([]),
       ])
       if (request !== latestRequest.current) return
       setOverview(nextOverview)
@@ -113,7 +121,7 @@ export default function AnalyticsPage({ user }: { user: User }) {
     }
     // 用户角色决定是否请求管理员专属营收接口。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [admin])
+  }, [admin, clinic, user.deptId])
 
   async function resetRushHour() {
     setResetting(true)
@@ -142,14 +150,23 @@ export default function AnalyticsPage({ user }: { user: User }) {
           icon: Users,
           tone: 'blue',
         },
-        {
-          label: '今日实收金额',
-          value: money.format(Number(overview.revenue)),
-          unit: '',
-          detail: '仅统计已支付且未退费账单',
-          icon: WalletCards,
-          tone: 'green',
-        },
+        admin
+          ? {
+              label: '今日实收金额',
+              value: overview.revenue == null ? '—' : money.format(Number(overview.revenue)),
+              unit: '',
+              detail: '仅统计已支付且未退费账单',
+              icon: WalletCards,
+              tone: 'green',
+            }
+          : {
+              label: '今日诊毕',
+              value: overview.completed?.toLocaleString('zh-CN') ?? '—',
+              unit: '人次',
+              detail: '本科室今日已完成接诊',
+              icon: CheckCircle2,
+              tone: 'green',
+            },
         {
           label: '成功拦截危险处方',
           value: overview.blocked.toLocaleString('zh-CN'),
@@ -172,14 +189,23 @@ export default function AnalyticsPage({ user }: { user: User }) {
           icon: Clock3,
           tone: 'violet',
         },
-        {
-          label: '低库存药品预警',
-          value: overview.lowStock.toLocaleString('zh-CN'),
-          unit: '种',
-          detail: '库存已触及或低于安全线',
-          icon: PackageOpen,
-          tone: 'amber',
-        },
+        clinic || !admin
+          ? {
+              label: '当前候诊',
+              value: overview.waiting?.toLocaleString('zh-CN') ?? '—',
+              unit: '人',
+              detail: '含已缴费待诊及待复诊患者',
+              icon: Stethoscope,
+              tone: 'amber',
+            }
+          : {
+              label: '低库存药品预警',
+              value: overview.lowStock?.toLocaleString('zh-CN') ?? '—',
+              unit: '种',
+              detail: '库存已触及或低于安全线',
+              icon: PackageOpen,
+              tone: 'amber',
+            },
       ]
     : []
 
@@ -240,7 +266,16 @@ export default function AnalyticsPage({ user }: { user: User }) {
               实时
             </span>
           </div>
-          <p>查看各科室候诊负荷、审方拦截和检查节省时间。</p>
+          <p>
+            统计范围 · <strong>{scopeName}</strong>
+            {overview?.inConsult != null && (
+              <>
+                　接诊中 {overview.inConsult} 人次
+                {admin && <>　今日诊毕 {overview.completed} 人次</>}
+                {admin && !clinic && <>　门诊候诊 {overview.waiting} 人</>}
+              </>
+            )}
+          </p>
         </div>
         <div className="ana-hero-actions">
           <span className="ana-updated">
@@ -256,7 +291,7 @@ export default function AnalyticsPage({ user }: { user: User }) {
             <RefreshCw size={16} className={refreshing ? 'ana-spin' : ''} />
             {refreshing ? '同步中' : '刷新'}
           </button>
-          {admin && overview?.demoData && (
+          {admin && !clinic && overview?.demoData && (
             <button
               className="ana-button ana-button-reset"
               onClick={() => setConfirming(true)}
@@ -324,7 +359,11 @@ export default function AnalyticsPage({ user }: { user: User }) {
               className={'ana-status ' + (highCount > 0 ? 'ana-status-red' : 'ana-status-green')}
             >
               <i />
-              {highCount > 0 ? `${highCount} 个高负荷科室` : '全院负荷平稳'}
+              {highCount > 0
+                ? `${highCount} 个高负荷科室`
+                : clinic || !admin
+                  ? '本科室负荷平稳'
+                  : '全院负荷平稳'}
             </span>
           </div>
           {congestion.length > 0 ? (
@@ -334,7 +373,7 @@ export default function AnalyticsPage({ user }: { user: User }) {
               </div>
               <div
                 className="ana-heatmap"
-                style={{ "--units": congestion.length } as React.CSSProperties}
+                style={{ '--units': congestion.length } as React.CSSProperties}
                 role="img"
                 aria-label="各科室当前、未来一小时和两小时负荷热力图"
               >

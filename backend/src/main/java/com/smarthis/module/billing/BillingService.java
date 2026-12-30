@@ -13,9 +13,13 @@ public interface BillingService {
 
     record Summary(List<BillingRecord> records, BigDecimal todayTotal) {}
 
-    List<BillingRecord> pending(Long patientId);
+    default List<BillingRecord> pending(Long patientId) {
+        return pending(patientId, null);
+    }
+
+    List<BillingRecord> pending(Long patientId, Long deptId);
 
     BillingRecord pay(long id, Payment payment);
 
-    Summary records();
+    Summary records(Long deptId);
 }

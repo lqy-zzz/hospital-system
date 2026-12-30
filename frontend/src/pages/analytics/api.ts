@@ -13,10 +13,13 @@ export type { DailyRevenue, Overview } from '../../api'
 export type Congestion = ReturnType<typeof normalizeCongestion>
 export type CongestionLevel = Congestion['level']
 
+const filter = (clinic: number) => (clinic ? '?deptId=' + clinic : '')
 export const analyticsApi = {
-  overview: () => get<Overview>('/analytics/overview'),
-  congestion: async () =>
-    (await get<ApiCongestion[]>('/analytics/dept-congestion')).map(normalizeCongestion),
-  revenue: () => get<DailyRevenue[]>('/analytics/daily-revenue'),
+  overview: (clinic: number) => get<Overview>('/analytics/overview' + filter(clinic)),
+  congestion: async (clinic: number) =>
+    (await get<ApiCongestion[]>('/analytics/dept-congestion' + filter(clinic))).map(
+      normalizeCongestion,
+    ),
+  revenue: (clinic: number) => get<DailyRevenue[]>('/analytics/daily-revenue' + filter(clinic)),
   resetRushHour: () => post<string>('/demo/reset-rush-hour', {}),
 }

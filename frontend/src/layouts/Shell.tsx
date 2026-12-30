@@ -19,6 +19,7 @@ import {
   UserPlus,
   Settings,
   ChevronDown,
+  Check,
   UserRound,
   Cross,
 } from 'lucide-react'
@@ -154,6 +155,12 @@ export default function Shell({ user, logout }: { user: User; logout: () => void
   const inChart = !!patientId && allowed
   const tech = user.role === 'TECH'
   const doctor = user.role === 'DOCTOR'
+  const pharmacist = user.role === 'PHARMACIST'
+  const canFilter = user.role === 'ADMIN' || user.role === 'CASHIER'
+  const [clinicSearch, setClinicSearch] = useState('')
+  const [clinicError, setClinicError] = useState(false)
+  const clinicName = clinics.find((d) => d.id === (canFilter ? clinic : me.deptId))?.name
+  const scopeName = clinicName ?? (clinic ? '所选门诊' : '全部门诊')
   function reload() {
     show('')
     get<User>('/auth/me')
@@ -177,24 +184,27 @@ export default function Shell({ user, logout }: { user: User; logout: () => void
           if (request === revision) {
             const active = rows.filter(
               (r) =>
-                (r.enabled || ((doctor || tech) && r.id === me.deptId)) &&
-                r.deptType === (tech ? 'EXAM' : 'OUTPATIENT'),
+                (r.enabled || (!canFilter && r.id === me.deptId)) &&
+                r.deptType === (tech ? 'EXAM' : pharmacist ? 'PHARMACY' : 'OUTPATIENT'),
             )
+            setClinicError(false)
             setClinics(active)
             change((id) => (active.some((c) => c.id === id) ? id : 0))
           }
         })
         .catch(() => {
-          if (request === revision) setClinics([])
+          if (request === revision) setClinicError(true)
         })
     }
     window.addEventListener('popstate', navigate)
     window.addEventListener('his:departments', refreshClinics)
-    refreshClinics()
+    window.addEventListener('focus', refreshClinics)
+    if (user.role !== 'PATIENT') refreshClinics()
     return () => {
       revision++
       window.removeEventListener('popstate', navigate)
       window.removeEventListener('his:departments', refreshClinics)
+      window.removeEventListener('focus', refreshClinics)
     }
   }, [])
   useEffect(() => {
@@ -224,19 +234,33 @@ export default function Shell({ user, logout }: { user: User; logout: () => void
         <button className="wordmark" onClick={() => go(home.path)}>
           <Cross size={21} strokeWidth={3} /> SmartHIS <span>智慧门诊</span>
         </button>
-        {doctor || tech ? (
-          <div className="clinic" aria-label="本人所属科室">
+        {canFilter ? (
+          <button
+            type="button"
+            className="clinic"
+            aria-label="筛选门诊科室"
+            title={scopeName}
+            onClick={() => {
+              setClinicSearch('')
+              show('clinic')
+              window.dispatchEvent(new Event('his:departments'))
+            }}
+          >
             <MapPin size={17} />
-            <span>
-              总院门诊部 · {clinics.find((c) => c.id === me.deptId)?.name ?? '未分配科室'}
-            </span>
-          </div>
-        ) : (
-          <button className="clinic" aria-label="切换院区与诊室" onClick={() => show('clinic')}>
-            <MapPin size={17} />
-            <span>总院门诊部 · {clinics.find((c) => c.id === clinic)?.name ?? '全部诊室'}</span>
+            <span>总院门诊部 · {scopeName}</span>
             <ChevronDown size={14} />
           </button>
+        ) : (
+          user.role !== 'PATIENT' && (
+            <div className="clinic" aria-label="本人所属科室" title={clinicName}>
+              <MapPin size={17} />
+              <span>
+                总院门诊部 ·{' '}
+                {clinicName ??
+                  (clinicError ? '科室加载失败' : me.deptId ? '正在加载' : '未分配科室')}
+              </span>
+            </div>
+          )
         )}
         <div className="grow" />
         {staff && (
@@ -305,9 +329,22 @@ export default function Shell({ user, logout }: { user: User; logout: () => void
                 ) : path === '/patients/new' && staff ? (
                   <Patient user={user} creating />
                 ) : active.path === '/registration' ? (
-                  <Registration key={clinic} clinic={clinic} user={me} />
+                  <Registration
+                    clinic={clinic}
+                    onClinicChange={canFilter ? change : undefined}
+                    user={me}
+                  />
+                ) : active.path === '/analytics' ? (
+                  <Analytics
+                    key={clinic}
+                    user={me}
+                    clinic={clinic}
+                    scopeName={doctor ? (clinicName ?? '本人门诊') : scopeName}
+                  />
+                ) : active.path === '/billing' ? (
+                  <Billing key={clinic} user={me} clinic={clinic} scopeName={scopeName} />
                 ) : active.path === '/queue' ? (
-                  <Doctor user={me} clinic={clinic} identify={identify} />
+                  <Doctor user={me} identify={identify} />
                 ) : (
                   <Page user={me} />
                 )}
@@ -352,22 +389,45 @@ export default function Shell({ user, logout }: { user: User; logout: () => void
               </button>
             </>
           )}
-          {!doctor && !tech && popup === 'clinic' && (
+          {canFilter && popup === 'clinic' && (
             <>
-              <h2>总院门诊部</h2>
-              <p>选择当前工作诊室，医生队列仅显示本人排班。</p>
-              {[{ id: 0, name: '全部诊室' }, ...clinics].map((c) => (
-                <button
-                  key={c.id}
-                  aria-pressed={clinic === c.id}
-                  onClick={() => {
-                    change(c.id)
-                    show('')
-                  }}
-                >
-                  {c.name}
-                </button>
-              ))}
+              <h2>筛选门诊科室</h2>
+              <p className="hint">
+                选择后同步筛选挂号排班、收费结算{user.role === 'ADMIN' ? '和运营指挥台' : ''}
+                。其他页面保留原有范围。
+              </p>
+              <input
+                type="search"
+                className="dept-search"
+                aria-label="搜索门诊科室"
+                placeholder="输入科室名称"
+                value={clinicSearch}
+                onChange={(e) => setClinicSearch(e.target.value)}
+              />
+              {clinicError && <p role="alert">科室更新失败，请重新打开筛选器。</p>}
+              <div className="dept-grid">
+                {[
+                  { id: 0, name: '全部门诊' },
+                  ...clinics.filter((d) => d.name.includes(clinicSearch.trim())),
+                ].map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    aria-pressed={clinic === c.id}
+                    onClick={() => {
+                      change(c.id)
+                      show('')
+                    }}
+                  >
+                    {c.name}
+                    {clinic === c.id && <Check size={16} aria-hidden />}
+                  </button>
+                ))}
+              </div>
+              {clinicSearch.trim() &&
+                !clinics.some((d) => d.name.includes(clinicSearch.trim())) && (
+                  <p className="hint">没有匹配的门诊科室</p>
+                )}
             </>
           )}
         </div>

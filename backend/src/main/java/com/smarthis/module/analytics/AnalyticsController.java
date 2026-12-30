@@ -16,19 +16,19 @@ public class AnalyticsController {
 
     @GetMapping("/analytics/overview")
     @PreAuthorize("hasAnyRole('ADMIN','DOCTOR')")
-    public Result<?> overview() {
-        return Result.ok(service.overview());
+    public Result<?> overview(@RequestParam(required = false) Long deptId) {
+        return Result.ok(service.overview(deptId));
     }
 
     @GetMapping("/analytics/dept-congestion")
-    public Result<?> congestion() {
-        return Result.ok(service.congestion());
+    public Result<?> congestion(@RequestParam(required = false) Long deptId) {
+        return Result.ok(service.congestion(deptId));
     }
 
     @GetMapping("/analytics/daily-revenue")
     @PreAuthorize("hasAnyRole('ADMIN')")
-    public Result<?> revenue() {
-        return Result.ok(service.revenue());
+    public Result<?> revenue(@RequestParam(required = false) Long deptId) {
+        return Result.ok(service.revenue(deptId));
     }
 
     @PostMapping("/demo/reset-rush-hour")
