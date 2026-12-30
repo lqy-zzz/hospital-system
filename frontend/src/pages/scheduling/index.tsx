@@ -1,3 +1,4 @@
+import { go } from '../../layouts/navigation'
 import FloorPlan from './FloorPlan'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -19,13 +20,16 @@ import Comparison from './Comparison'
 
 const demo = ['CT_CHEST', 'US_ABD', 'BLOOD_FAST', 'ECG']
 export default function Scheduling({ user }: { user: User }) {
+  return user.role === 'PATIENT' ? <MyRoute /> : <Simulator user={user} />
+}
+function Simulator({ user }: { user: User }) {
   const [catalog, setCatalog] = useState<Catalog>()
   const [codes, setCodes] = useState<string[]>([])
   const [queues, setQueues] = useState<Record<number, number>>({})
   const [plan, setPlan] = useState<Plan>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [smart, setSmart] = useState(true)
+  const [query, search] = useState('')
   const [calculating, setCalculating] = useState(false)
   const [notice, setNotice] = useState('')
   const [congestion, setCongestion] = useState<Congestion[]>([])
@@ -88,7 +92,6 @@ export default function Scheduling({ user }: { user: User }) {
         })
         if (current === revision.current) {
           setPlan(result)
-          setSmart(true)
         }
       } catch (e) {
         if (current === revision.current) setError((e as Error).message)
@@ -185,44 +188,58 @@ export default function Scheduling({ user }: { user: User }) {
             检查项目<span className="hint ml-auto">已选 {codes.length} 项</span>
           </h2>
           <p className="hint mt-2 mb-3">用箭头调整传统检查顺序</p>
-          {items.map((i) => {
-            const idx = codes.indexOf(i.examCode)
-            return (
-              <div className="exam" key={i.examCode}>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={idx >= 0}
-                    onChange={() =>
-                      change(
-                        idx < 0 ? [...codes, i.examCode] : codes.filter((c) => c !== i.examCode),
-                      )
-                    }
-                  />
-                  {i.name}
-                  {i.requiresFasting && <small>空腹</small>}
-                </label>
-                {idx >= 0 && (
-                  <>
-                    <button
-                      aria-label={'上移' + i.name}
-                      disabled={!idx}
-                      onClick={() => move(idx, -1)}
-                    >
-                      <ArrowUp />
-                    </button>
-                    <button
-                      aria-label={'下移' + i.name}
-                      disabled={idx === codes.length - 1}
-                      onClick={() => move(idx, 1)}
-                    >
-                      <ArrowDown />
-                    </button>
-                  </>
-                )}
-              </div>
-            )
-          })}
+          <input
+            className="entry mb-2"
+            placeholder="搜索检查名称或分类"
+            value={query}
+            onChange={(e) => search(e.target.value)}
+          />
+          <div className="max-h-96 overflow-y-auto">
+            {items
+              .filter(
+                (i) => codes.includes(i.examCode) || (i.name + i.category).includes(query.trim()),
+              )
+              .map((i) => {
+                const idx = codes.indexOf(i.examCode)
+                return (
+                  <div className="exam" key={i.examCode}>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={idx >= 0}
+                        onChange={() =>
+                          change(
+                            idx < 0
+                              ? [...codes, i.examCode]
+                              : codes.filter((c) => c !== i.examCode),
+                          )
+                        }
+                      />
+                      {i.name}
+                      {i.requiresFasting && <small>空腹</small>}
+                    </label>
+                    {idx >= 0 && (
+                      <>
+                        <button
+                          aria-label={'上移' + i.name}
+                          disabled={!idx}
+                          onClick={() => move(idx, -1)}
+                        >
+                          <ArrowUp />
+                        </button>
+                        <button
+                          aria-label={'下移' + i.name}
+                          disabled={idx === codes.length - 1}
+                          onClick={() => move(idx, 1)}
+                        >
+                          <ArrowDown />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )
+              })}
+          </div>
           <hr />
           <h2>
             <UsersRound />
@@ -308,83 +325,232 @@ export default function Scheduling({ user }: { user: User }) {
             </section>
           ) : (
             <>
-              <section className="panel">
-                <h2>
-                  <ChartNoAxesColumn />
-                  预计用时对比
-                </h2>
-                <div className="comparison">
-                  <Comparison plan={plan} />
-                  <div className="saved">
-                    <span>{plan.savedMinutes >= 0 ? '预计节省' : '满足约束需多用'}</span>
-                    <div>
-                      <strong>{Math.abs(plan.savedMinutes)}</strong> 分钟
-                    </div>
-                  </div>
-                </div>
-              </section>
-              <FloorPlan steps={plan.steps} rooms={rooms} queues={queues} />
-              <section className="panel">
-                <div className="linehead">
-                  <h2>
-                    <Route />
-                    检查路线
-                  </h2>
-                  <div className="switch">
-                    <button aria-pressed={smart} onClick={() => setSmart(true)}>
-                      智能调度
-                    </button>
-                    <button aria-pressed={!smart} onClick={() => setSmart(false)}>
-                      传统顺序
-                    </button>
-                  </div>
-                </div>
-                {!smart && (
-                  <p className="caution mt-3">按输入顺序估算，可能违反医学前置条件，仅供对比。</p>
-                )}
-                <ol className="steps">
-                  {(smart ? plan.steps : plan.naiveSteps).map((s, i) => (
-                    <li key={s.examCode}>
-                      <span className="dot">{i + 1}</span>
-                      <div className="step-title">
-                        <b>{s.examName}</b>
-                        <span>
-                          第 {s.startOffsetMin}–{s.endOffsetMin} 分钟
-                        </span>
-                      </div>
-                      <div className="stats">
-                        <span>
-                          <MapPin />
-                          {s.floorNo}F {rooms.find((r) => r.id === s.deptId)?.name}
-                        </span>
-                        <span>
-                          <Footprints />
-                          步行 {s.walkMinutes} 分
-                        </span>
-                        {!!s.prepMinutes && <span>准备 {s.prepMinutes} 分</span>}
-                        <span>
-                          <Clock3 />
-                          等待 {s.waitMinutes} 分
-                        </span>
-                        <span>
-                          <Timer />
-                          检查 {s.serviceMinutes} 分
-                        </span>
-                      </div>
-                      {smart && (
-                        <details className="hint">
-                          <summary>推荐原因</summary>
-                          <p>{s.reason}</p>
-                        </details>
-                      )}
-                    </li>
-                  ))}
-                </ol>
-              </section>
+              <Results plan={plan} rooms={rooms} queues={queues} />
             </>
           )}
         </div>
       </div>
+    </>
+  )
+}
+
+function Results({
+  plan,
+  rooms,
+  queues,
+  live = false,
+}: {
+  plan: Plan
+  rooms: Catalog['departments']
+  queues: Record<number, number>
+  live?: boolean
+}) {
+  const [smart, setSmart] = useState(true)
+  return (
+    <>
+      <section className="panel">
+        <h2>
+          <ChartNoAxesColumn />
+          预计用时对比
+        </h2>
+        <div className="comparison">
+          <Comparison plan={plan} />
+          <div className="saved">
+            <span>{plan.savedMinutes >= 0 ? '预计节省' : '满足约束需多用'}</span>
+            <div>
+              <strong>{Math.abs(plan.savedMinutes)}</strong> 分钟
+            </div>
+          </div>
+        </div>
+      </section>
+      <FloorPlan steps={smart ? plan.steps : plan.naiveSteps} rooms={rooms} queues={queues} />
+      <section className="panel">
+        <div className="linehead">
+          <h2>
+            <Route />
+            检查路线
+          </h2>
+          <div className="switch">
+            <button aria-pressed={smart} onClick={() => setSmart(true)}>
+              智能调度
+            </button>
+            <button aria-pressed={!smart} onClick={() => setSmart(false)}>
+              传统顺序
+            </button>
+          </div>
+        </div>
+        {!smart && <p className="caution mt-3">按输入顺序估算，可能违反医学前置条件，仅供对比。</p>}
+        <ol className="steps">
+          {(smart ? plan.steps : plan.naiveSteps).map((s, i) => (
+            <li key={s.examCode}>
+              <span className="dot">{i + 1}</span>
+              <div className="step-title">
+                <b>{s.examName}</b>
+                <span>
+                  第 {s.startOffsetMin}–{s.endOffsetMin} 分钟
+                </span>
+              </div>
+              <div className="stats">
+                <span>
+                  <MapPin />
+                  {s.floorNo}F {rooms.find((r) => r.id === s.deptId)?.name}
+                </span>
+                <span>
+                  <Footprints />
+                  步行 {s.walkMinutes} 分
+                </span>
+                {live && (
+                  <span>
+                    <UsersRound />
+                    前方 {s.queueAhead} 人
+                  </span>
+                )}
+                {!!s.prepMinutes && <span>准备 {s.prepMinutes} 分</span>}
+                <span>
+                  <Clock3 />
+                  等待 {s.waitMinutes} 分
+                </span>
+                <span>
+                  <Timer />
+                  检查 {s.serviceMinutes} 分
+                </span>
+              </div>
+              {smart && (
+                <details className="hint">
+                  <summary>推荐原因</summary>
+                  <p>{s.reason}</p>
+                </details>
+              )}
+            </li>
+          ))}
+        </ol>
+      </section>
+    </>
+  )
+}
+
+type LiveRoute = {
+  plan: Plan | null
+  rooms: Catalog['departments']
+  unpaid: number
+  fasting: string[]
+}
+function MyRoute() {
+  const [data, setData] = useState<LiveRoute>()
+  const [updated, setUpdated] = useState('')
+  const [error, setError] = useState('')
+  const [tick, reload] = useState(0)
+  useEffect(() => {
+    let active = true,
+      loading = false
+    async function load() {
+      if (loading || document.hidden) return
+      loading = true
+      try {
+        const response = await get<LiveRoute>('/scheduling/my-route')
+        if (active) {
+          setData(response)
+          setUpdated(new Date().toLocaleTimeString('zh-CN'))
+          setError('')
+        }
+      } catch (e) {
+        if (active) {
+          setError((e as Error).message)
+          setData(undefined)
+        }
+      } finally {
+        loading = false
+      }
+    }
+    void load()
+    const timer = setInterval(load, 10000)
+    window.addEventListener('focus', load)
+    document.addEventListener('visibilitychange', load)
+    return () => {
+      active = false
+      clearInterval(timer)
+      window.removeEventListener('focus', load)
+      document.removeEventListener('visibilitychange', load)
+    }
+  }, [tick])
+  const plan = data?.plan
+  const first = plan?.steps[0]
+  const room = data?.rooms.find((r) => r.id === first?.deptId)
+  return (
+    <>
+      <div className="pagehead">
+        <div>
+          <h1>我的检查路线</h1>
+          <p>按本人已缴费、未完成的检查规划 · 每 10 秒更新{updated && ' · ' + updated}</p>
+        </div>
+        <button className="outline-btn" onClick={() => reload((x) => x + 1)}>
+          <RefreshCw size={16} />
+          刷新路线
+        </button>
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {data && data.unpaid > 0 && (
+        <div className="panel linehead mb-4">
+          <b>有 {data.unpaid} 张检查单待缴费，缴费后自动加入路线</b>
+          <button className="solid" onClick={() => go('/billing')}>
+            去缴费
+          </button>
+        </div>
+      )}
+      {!data && !error && <p role="status">正在查询本人检查单…</p>}
+      {data &&
+        (!plan || !first ? (
+          <section className="panel empty">
+            <Route size={32} />
+            <h2>暂无待检查项目</h2>
+            <p>医生开单并完成缴费后，这里会显示检查地点、排队人数和预计用时。</p>
+          </section>
+        ) : (
+          <div className="columns">
+            <div className="min-w-0 space-y-5">
+              <section className="panel">
+                <h2>
+                  <MapPin />
+                  建议下一站
+                </h2>
+                <p className="mt-4 text-xl font-semibold text-teal-800">{first.examName}</p>
+                <p className="mt-2">
+                  {room?.name} · {room?.floorNo} 楼 · {room?.zoneIndex} 区
+                </p>
+                <p className="mt-2">
+                  前方 {first.queueAhead} 人 · 预计等待 {first.waitMinutes} 分钟
+                </p>
+                {!!data.fasting.length && (
+                  <p className="caution mt-4">
+                    空腹标记 · {data.fasting.join('、')}。请按开单医嘱核对准备要求。
+                  </p>
+                )}
+              </section>
+              <section className="panel">
+                <h2>
+                  <ListChecks />
+                  待检查 · {plan.steps.length} 项
+                </h2>
+                {plan.steps.map((s) => (
+                  <div className="border-b py-3" key={s.examCode}>
+                    <b>
+                      {s.stepOrder}　{s.examName}
+                    </b>
+                    <p className="hint">
+                      {data.rooms.find((r) => r.id === s.deptId)?.name} · 前方 {s.queueAhead} 人
+                    </p>
+                  </div>
+                ))}
+                <p className="hint mt-4">
+                  按各检查室已缴费的未完成项目估算，前方人数按患者去重。传统顺序以医生开单顺序为准，旧单按已有步骤对比。请以现场叫号为准。
+                </p>
+              </section>
+            </div>
+            <div className="min-w-0 space-y-5">
+              <Results plan={plan} rooms={data.rooms} queues={{}} live />
+            </div>
+          </div>
+        ))}
     </>
   )
 }

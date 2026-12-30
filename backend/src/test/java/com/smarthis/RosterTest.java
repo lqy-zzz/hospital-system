@@ -24,7 +24,7 @@ class RosterTest extends IntegrationTest {
         db.sql("update department set name='自定义口腔', enabled=0 where code='DENTAL'").update();
         catalog.upgrade();
         assertThat(db.sql("select count(*) from department").query(Integer.class).single())
-                .isEqualTo(25);
+                .isEqualTo(27);
         assertThat(
                         db.sql("select count(*) from department where dept_type='OUTPATIENT'")
                                 .query(Integer.class)
@@ -44,7 +44,14 @@ where d.dept_type='EXAM'
                                 .query(String.class)
                                 .list())
                 .containsExactlyInAnyOrder(
-                        "LAB_FAST", "US_ABD", "CT_ROOM", "ECG_ROOM", "MRI_ROOM", "RADIOLOGY");
+                        "LAB_FAST",
+                        "US_ABD",
+                        "CT_ROOM",
+                        "ECG_ROOM",
+                        "MRI_ROOM",
+                        "RADIOLOGY",
+                        "ENDOSCOPY",
+                        "SPECIAL_TEST");
         assertThat(
                         db.sql("select remain_quota from doctor_schedule where id=3")
                                 .query(Integer.class)

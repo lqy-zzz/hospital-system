@@ -777,7 +777,7 @@ export default function Page({ user, creating = false }: { user: User; creating?
                               <p className="pf-quote">
                                 创建 {formatTime(r.createdAt)}
                                 {r.naiveMinutes != null && r.optimizedMinutes != null
-                                  ? ` · 传统 ${r.naiveMinutes} 分钟 → 推荐 ${r.optimizedMinutes} 分钟`
+                                  ? ` · 开单时预计 · 传统 ${r.naiveMinutes} 分钟 → 推荐 ${r.optimizedMinutes} 分钟`
                                   : ''}
                               </p>
                             </div>

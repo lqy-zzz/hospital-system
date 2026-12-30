@@ -481,9 +481,11 @@ export default function Chart({
             '检查与导诊路线',
             exams.map((e) => (
               <div key={e.id} className="rowline">
-                <span className="badge blue">{states[e.status]}</span> 传统 {e.naiveMinutes} 分钟 ·
+                <span className="badge blue">{states[e.status]}</span> 开单时预计 · 传统 {e.naiveMinutes} 分钟 ·
                 推荐 {e.optimizedMinutes} 分钟 · 节省 {e.savedMinutes} 分钟
-                <RouteList id={e.id} />
+                {user.role === 'PATIENT' && e.status !== 'DONE' ? (
+                  <button className="textlink" onClick={() => go('/scheduling')}>查看我的实时路线</button>
+                ) : <RouteList id={e.id} />}
               </div>
             )),
           )}

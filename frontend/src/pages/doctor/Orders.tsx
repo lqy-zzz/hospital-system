@@ -6,6 +6,7 @@ import {
   post,
   type Drug,
   type Catalog,
+  type User,
   type Audit,
   type AuditHit,
   type Item,
@@ -34,6 +35,9 @@ export function Orders({
 }: Context & { preview?: boolean }) {
   const [drugs, setDrugs] = useState<(Drug & { stockQty: number; price: number })[]>([]),
     [catalog, setCatalog] = useState<Catalog>()
+  const [dept, setDept] = useState('')
+  const [term, search] = useState('')
+  const [group, choose] = useState('')
   const [lines, setLines] = useState<Line[]>([]),
     [codes, setCodes] = useState<string[]>([]),
     [audit, report] = useState<Audit>()
@@ -52,11 +56,41 @@ export function Orders({
         setLoaded(true)
       })
       .catch((e) => fail(e.message))
+    if (!preview) {
+      Promise.all([get<User>('/auth/me'), get<{ id: number; code: string }[]>('/departments')])
+        .then(([user, units]) => setDept(units.find((d) => d.id === user.deptId)?.code ?? ''))
+        .catch(() => setDept(''))
+    }
     if (!preview)
       get<Catalog>('/scheduling/exam-items')
         .then(setCatalog)
         .catch((e) => fail(e.message))
   }, [preview])
+  const common: Record<string, string[]> = {
+    INTERNAL: ['CT_CHEST', 'XR_CHEST', 'SPEC_1'],
+    CARDIO: ['ECG', 'US_ABD_1', 'ECG_1', 'ECG_2'],
+    GASTRO: ['US_ABD', 'END_1', 'END_2'],
+    NEURO: ['MRI_HEAD', 'CT_CHEST_1', 'ECG'],
+    ORTHO: ['XR_CHEST_1', 'XR_CHEST_2', 'MRI_HEAD_3'],
+    EYE: ['SPEC_2', 'SPEC_3', 'SPEC_4'],
+    ENT: ['SPEC_6', 'SPEC_7', 'END_3'],
+    UROLOGY: ['LAB_1', 'US_ABD_4'],
+    OBGYN: ['US_ABD_7', 'BLOOD_FAST_1'],
+    DENTAL: ['BLOOD_FAST_1', 'BLOOD_FAST_8'],
+    DERM: ['US_ABD_8', 'BLOOD_FAST_1'],
+    SURGERY: ['BLOOD_FAST_8', 'US_ABD', 'ECG'],
+    PEDIATRICS: ['BLOOD_FAST_1', 'LAB_1', 'LAB_4'],
+    EMERGENCY: ['ECG', 'BLOOD_FAST_1', 'XR_CHEST'],
+  }
+  const favorites = common[dept] ?? ['BLOOD_FAST_1', 'LAB_1', 'ECG']
+  const options = (catalog?.items ?? [])
+    .filter(
+      (i) =>
+        (!group || group === i.category) &&
+        (i.name + i.examCode).toUpperCase().includes(term.trim().toUpperCase()),
+    )
+    .sort((a, b) => Number(favorites.includes(b.examCode)) - Number(favorites.includes(a.examCode)))
+  const picked = codes.map((code) => catalog?.items.find((i) => i.examCode === code))
   function edit(next: Line[]) {
     setLines(next)
     report(undefined)
@@ -227,23 +261,71 @@ export function Orders({
         {!preview && (
           <>
             <h3>检查申请</h3>
-            {catalog?.items.map((item) => (
-              <label key={item.examCode} className="check">
-                <input
-                  type="checkbox"
-                  checked={codes.includes(item.examCode)}
-                  onChange={(e) =>
-                    setCodes(
-                      e.target.checked
-                        ? [...codes, item.examCode]
-                        : codes.filter((c) => c !== item.examCode),
-                    )
-                  }
-                />
-                {item.name}
-                <small className="ml-auto">{item.durationMinutes} 分钟</small>
-              </label>
-            ))}
+            <div className="grid gap-2">
+              <input
+                className="entry"
+                placeholder="搜索检查名称或编码"
+                value={term}
+                onChange={(e) => search(e.target.value)}
+              />
+              <select
+                className="entry"
+                aria-label="检查分类"
+                value={group}
+                onChange={(e) => choose(e.target.value)}
+              >
+                <option value="">全部检查 · 本科常用优先</option>
+                {[...new Set(catalog?.items.map((i) => i.category))].map((g) => (
+                  <option key={g}>{g}</option>
+                ))}
+              </select>
+              <div className="max-h-64 overflow-y-auto">
+                {!options.length && <p className="hint">暂无匹配的检查项目</p>}
+                {options.map((item) => (
+                  <label key={item.examCode} className="check">
+                    <input
+                      type="checkbox"
+                      checked={codes.includes(item.examCode)}
+                      onChange={(e) =>
+                        setCodes(
+                          e.target.checked
+                            ? [...codes, item.examCode]
+                            : codes.filter((c) => c !== item.examCode),
+                        )
+                      }
+                    />
+                    <span>
+                      {item.name}{' '}
+                      {favorites.includes(item.examCode) && (
+                        <small className="text-teal-800">本科常用</small>
+                      )}
+                      <small className="block">
+                        {catalog?.departments.find((r) => r.id === item.deptId)?.name} ·{' '}
+                        {item.durationMinutes} 分钟{item.requiresFasting ? ' · 空腹' : ''}
+                      </small>
+                    </span>
+                    <small className="ml-auto">¥{item.price.toFixed(2)}</small>
+                  </label>
+                ))}
+              </div>
+              <b>
+                已选 {codes.length} 项　合计 ¥
+                {picked.reduce((sum, i) => sum + (i?.price ?? 0), 0).toFixed(2)}
+              </b>
+              {picked.map(
+                (i, index) =>
+                  i && (
+                    <button
+                      key={i.examCode}
+                      type="button"
+                      className="textlink text-left"
+                      onClick={() => setCodes(codes.filter((c) => c !== i.examCode))}
+                    >
+                      {index + 1}. {i.name}　移除
+                    </button>
+                  ),
+              )}
+            </div>
             <button className="solid" disabled={!codes.length} onClick={() => submit('exam')}>
               提交检查并规划路线
             </button>

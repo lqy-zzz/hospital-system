@@ -194,6 +194,22 @@ async function saveMyProfile(update: PatientUpdate) {
 | `POST /doctor/exam-orders` | 接诊医生，传入 `regId` 和 `examCodes` | 使用当前数据库队列计算，返回含三项耗时的订单并创建 `EXAM` 账单。待付期间可以预览路线 |
 | `GET /scheduling/exam-orders/{orderId}` | 已登录，患者只可查看本人 | 按 `stepOrder` 返回创建时保存的 `SavedStep[]`，没有试算专用的 `prepMinutes`，不重新计算 |
 
+### 7.4.1 检查目录和本人实时路线
+
+团队库在启动时只补缺失的基础配置。新增 exam_item.category、exam_schedule_plan.input_order 和 finished_at。存量单没有记录医生勾选顺序，按原有步骤排序。模板共 9 类 60 项，其中血液检验 10 项、体液及其他检验 5 项、超声 9 项、计算机断层扫描 7 项、磁共振 5 项、放射 6 项、心电及心功能 5 项、内镜 4 项、专科 9 项。价格、耗时、前置条件和常用项用于课程实训。
+
+| 接口 | 权限 | 规则 |
+|---|---|---|
+| GET /admin/exams | 管理员 | 返回全部项目、依赖与启用的检查室。医生开单使用 GET /scheduling/exam-items，只展示启用项目 |
+| POST /admin/exams | 管理员 | 新增时不传 id。编辑须传 id，编码 examCode 不可变。提供 name、category、deptId、durationMinutes、prepMinutes、requiresFasting、price、enabled 及完整的 prerequisites 数组。每个条件含 beforeExamCode、minGapMinutes、reason。拒绝循环、重复及无效依赖。同单同时开具时才应用依赖。未完单限制更改地点和前置条件。停用不删除原单 |
+| GET /scheduling/my-route | 患者 | 从登录态解析本人，不接受指定患者或模拟人数。返回 plan、rooms、unpaid、fasting。无待检查项目时 plan 为空。未付费单仅提示缴费，支付后跨单汇总，完成后移出。每 10 秒和切回前台刷新 |
+| GET /scheduling/queue | 管理员 | 按缴费时间、账单编号及步骤查询已缴费待检查明细 |
+| POST /scheduling/queue/{id}/complete | 管理员 | id 为明细编号。核对前置项目和最小间隔后将明细标为 DONE。最后一项完成时整单改为 DONE。禁止重复确认 |
+
+检查费缴清视为进入各相关检查室的业务队列，未接入现场签到设备。前方人数按同室更早缴费、未完成的其他患者去重，等待工作量按其未完成项目时长合计。同一时刻对比医生开单顺序与满足同单依赖、间隔、准备时间、步行时间的推荐路线。大组合采用有搜索预算的剪枝求解。传统顺序仅作比较。已保存的开单时估计不随实时队列改写。
+
+管理员保留原有模拟试算和队列调整。模拟人数不进入患者的实时路线。以下默认耗时为演示库对照数据。
+
 默认四项检查的传统耗时为 157 分钟，推荐耗时为 117 分钟。固定采血 6 人、B 超 12 人、心电图 1 人时，将 CT 从 10 人调至 25 人可以观察到 CT 与 B 超的顺序交换。
 
 挂号费与处方、检查费用分阶段结算。处方支付后为 `PAID`，检查支付后为 `SCHEDULED`。药房成功发药后处方为 `DISPENSED`。任一明细扣减失败，整张处方回滚至 `PAID`，所有明细库存恢复，已支付的账单仍保留。

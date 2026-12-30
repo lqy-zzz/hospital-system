@@ -110,12 +110,12 @@ with sync_playwright() as w:
         p.locator('dialog.blocked[open]').wait_for()
         snap('blocked')
         click('返回修改处方')
-        p.locator('.drawer:visible select').select_option('3')
+        p.locator('.drawer:visible').get_by_label('选择药品').select_option('3')
         p.get_by_placeholder('请填写用法用量').fill('实训演示，须医生核对')
         click('提交处方')
         wait('处方已开具')
-        for box in p.locator('.drawer:visible input[type=checkbox]').all()[:4]:
-            box.check()
+        for name in ('空腹血常规与生化','腹部彩色B超','胸部高分辨率CT','常规十二导联心电图'):
+            p.locator('.drawer:visible').get_by_role('checkbox',name=name).check()
         click('提交检查并规划路线')
         wait('检查已开单')
         wait('传统 124 分钟')

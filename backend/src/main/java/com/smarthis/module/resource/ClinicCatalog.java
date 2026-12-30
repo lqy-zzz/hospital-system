@@ -59,10 +59,13 @@ public class ClinicCatalog {
         db.sql(
                         """
 update exam_item set dept_id=(select id from department where code='RADIOLOGY')
-where exam_code='XR_CHEST' and dept_id=(select id from department where code='CT_ROOM')
+where exam_code='XR_CHEST' and not exists(select 1 from department where code='ENDOSCOPY') and dept_id=(select id from department where code='CT_ROOM')
 and exists(select 1 from department where code='RADIOLOGY' and dept_type='EXAM')
 """)
                 .update();
+        add("ENDOSCOPY", "内镜中心", "EXAM", 3, 6, 20);
+        add("SPECIAL_TEST", "专科检查室", "EXAM", 4, 6, 10);
+        com.smarthis.module.scheduling.ExamCatalog.install(db);
         roster.fill();
     }
 

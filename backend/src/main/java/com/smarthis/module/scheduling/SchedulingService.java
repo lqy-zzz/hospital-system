@@ -150,13 +150,26 @@ public class SchedulingService {
         for (var item : catalog.items()) {
             if (!codes.contains(item.examCode)) continue;
             require(rooms.containsKey(item.deptId), 409, "检查室暂停服务");
-            nodes.put(item.examCode, new Node(item, rooms.get(item.deptId), new ArrayList<>()));
+            nodes.put(
+                    item.examCode,
+                    new Node(
+                            item,
+                            rooms.get(item.deptId),
+                            new ArrayList<>(),
+                            0,
+                            rooms.get(item.deptId).currentQueueCount
+                                    * rooms.get(item.deptId).avgServiceMinutes,
+                            rooms.get(item.deptId).currentQueueCount));
         }
         require(nodes.size() == codes.size(), 400, "存在未知或停用的检查项目");
         for (var edge : catalog.dependencies()) {
             if (nodes.containsKey(edge.beforeExamCode) && nodes.containsKey(edge.afterExamCode))
                 nodes.get(edge.afterExamCode).before.add(edge);
         }
+        return calculate(codes, nodes);
+    }
+
+    static Plan calculate(List<String> codes, Map<String, Node> nodes) {
         // 对照组按输入顺序计时，仅供比较，不作为可执行路线。
         List<Step> naive = new ArrayList<>();
         List<Step> legalInput = new ArrayList<>();
@@ -186,9 +199,15 @@ public class SchedulingService {
                 naive);
     }
 
-    private record Node(ExamItem item, Department room, List<ExamDependency> before) {
+    record Node(
+            ExamItem item,
+            Department room,
+            List<ExamDependency> before,
+            int readyAfter,
+            int queueMinutes,
+            int queueCount) {
         Step next(Map<String, Node> nodes, List<Step> path, boolean enforce) {
-            int elapsed = 0, walk = 0, ready = 0;
+            int elapsed = 0, walk = 0, ready = readyAfter;
             if (!path.isEmpty()) {
                 Step last = path.getLast();
                 elapsed = last.endOffsetMin();
@@ -208,10 +227,7 @@ public class SchedulingService {
             }
             // 已在队列中的患者随时间消化，准备、最小间隔与队列可以重叠。
             int arrived = elapsed + walk + item.prepMinutes;
-            int start =
-                    Math.max(
-                            Math.max(arrived, ready),
-                            room.currentQueueCount * room.avgServiceMinutes);
+            int start = Math.max(Math.max(arrived, ready), queueMinutes);
             String reason =
                     before.isEmpty()
                             ? "无前置限制"
@@ -226,12 +242,13 @@ public class SchedulingService {
                                                                                     + "分钟）"
                                                                             : ""))
                                             .collect(Collectors.joining("、"));
+            if (readyAfter > 0) reason += "，已完成的前置项目还需间隔 " + readyAfter + " 分钟";
             if (!enforce) reason = "按输入顺序估算，仅供对照";
             reason +=
                     "，"
                             + room.name
-                            + "当前排队 "
-                            + room.currentQueueCount
+                            + "前方排队 "
+                            + queueCount
                             + " 人，预计到达并准备后等待 "
                             + (start - arrived)
                             + " 分钟";
@@ -241,7 +258,7 @@ public class SchedulingService {
                     item.name,
                     room.id,
                     room.floorNo,
-                    room.currentQueueCount,
+                    queueCount,
                     walk,
                     start - arrived,
                     item.prepMinutes,
@@ -260,6 +277,7 @@ public class SchedulingService {
 
         Search(Map<String, Node> nodes) {
             this.nodes = nodes;
+            if (nodes.size() > 10) budget = Math.max(nodes.size(), 50000 / nodes.size());
         }
 
         List<Step> solve(List<Step> path, Set<String> done) {

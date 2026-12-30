@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import ExamManagement from './ExamManagement'
 import ClinicManagement, { type Unit } from './ClinicManagement'
 import { Plus } from 'lucide-react'
 import { get, post, type User, type Patient } from '../api'
@@ -364,7 +365,8 @@ function ClinicForm({
 export function Administration() {
   const [adding, setAdding] = useState(false)
   const [editing, edit] = useState<Unit>()
-  const [manage, showClinics] = useState(false)
+  const [section, setSection] = useState('accounts')
+  const manage=section==='clinics'
   function refresh(message: string) {
     notify(message)
     reload((n) => n + 1)
@@ -407,7 +409,7 @@ export function Administration() {
     <section className="panel">
       <div className="flex items-center justify-between gap-3">
         <h2>系统管理</h2>
-        <button
+        {section !== 'exams' && <button
           className="solid"
           onClick={() => {
             notify('')
@@ -416,14 +418,14 @@ export function Administration() {
         >
           <Plus size={16} aria-hidden="true" />
           新增门诊
-        </button>
+        </button>}
       </div>
       <div className="actions mt-4">
         <button
-          className={manage ? 'outline-btn' : 'solid'}
-          aria-pressed={!manage}
+          className={section==='accounts' ? 'solid' : 'outline-btn'}
+          aria-pressed={section==='accounts'}
           onClick={() => {
-            showClinics(false)
+            setSection('accounts')
             notify('')
           }}
         >
@@ -433,13 +435,14 @@ export function Administration() {
           className={manage ? 'solid' : 'outline-btn'}
           aria-pressed={manage}
           onClick={() => {
-            showClinics(true)
+            setSection('clinics')
             notify('')
             reload((n) => n + 1)
           }}
         >
           门诊管理
         </button>
+        <button className={section==='exams'?'solid':'outline-btn'} aria-pressed={section==='exams'} onClick={()=>{setSection('exams');notify('')}}>检查项目管理</button>
       </div>
       {(adding || editing) && (
         <ClinicForm
@@ -457,7 +460,7 @@ export function Administration() {
       )}
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
-      {manage ? (
+      {section==='exams'? <ExamManagement/>:manage ? (
         <ClinicManagement units={units} edit={edit} refresh={refresh} />
       ) : (
         <>

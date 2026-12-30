@@ -44,7 +44,13 @@ public class ResourceServiceImpl implements ResourceService {
 
     @Override
     public List<Department> departments() {
-        return departments.selectList(new QueryWrapper<Department>().orderByAsc("id"));
+        var result = departments.selectList(new QueryWrapper<Department>().orderByAsc("id"));
+        if (Actor.is("PATIENT")) {
+            var counts = com.smarthis.module.scheduling.ExamQueues.counts(db, 0);
+            for (var d : result)
+                if ("EXAM".equals(d.deptType)) d.currentQueueCount = counts.getOrDefault(d.id, 0);
+        }
+        return result;
     }
 
     @Override

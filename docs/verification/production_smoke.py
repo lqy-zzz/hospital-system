@@ -74,6 +74,21 @@ def exercise(page, title, role):
         expect(button(main, "叫号")).to_have_count(0)
         main.get_by_placeholder("搜索患者姓名").clear()
         expect(main).to_contain_text("候诊总表")
+    elif title == "检查调度" and role == "患者":
+        expect(main).to_contain_text("我的检查路线")
+        expect(main).not_to_contain_text("模拟排队")
+        expect(main.locator('input[type="range"]')).to_have_count(0)
+        with page.expect_response("**/scheduling/my-route") as result:
+            button(main,"刷新路线").click()
+        assert result.value.ok
+        plan = result.value.json()["data"]["plan"]
+        if plan:
+            label = f"传统顺序 {plan['naiveMinutes']} 分钟，智能调度 {plan['optimizedMinutes']} 分钟"
+            expect(main.get_by_role("img", name=label).locator("svg")).to_be_visible()
+            assert all(s["queueAhead"] == 0 for s in plan["steps"])
+            assert plan["optimizedMinutes"] != 117
+        else:
+            expect(main).to_contain_text("暂无待检查项目")
     elif title == "检查调度":
         expect(page.locator(ROUTE_CHART)).to_be_visible()
         button(main, "传统顺序").click()
@@ -177,7 +192,10 @@ def check_role(page, role, port, output):
     page.set_viewport_size({"width": 390, "height": 844})
     button(page, "导航").click()
     menu(page, "检查调度")
-    expect(page.locator(ROUTE_CHART)).to_be_visible()
+    if role == "患者":
+        expect(page.locator("main")).to_contain_text("我的检查路线")
+    else:
+        expect(page.locator(ROUTE_CHART)).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     snap("mobile")
     account(page, role, logout=True)
@@ -254,8 +272,8 @@ def check_session_recovery(page, port):
 
     # 挂起旧账号发出的目录请求。在同一文档内退出并登录另一个账号，再放回旧 401。
     delayed = []
-    page.route("**/api/v1/scheduling/exam-items", lambda route: delayed.append(route), times=1)
-    with page.expect_request("**/api/v1/scheduling/exam-items"):
+    page.route("**/api/v1/scheduling/my-route", lambda route: delayed.append(route), times=1)
+    with page.expect_request("**/api/v1/scheduling/my-route"):
         menu(page, "检查调度")
     account(page, "患者", logout=True)
     sign_in("医生")

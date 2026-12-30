@@ -219,6 +219,7 @@ CREATE TABLE prescription_item (
 DROP TABLE IF EXISTS exam_item;
 CREATE TABLE exam_item (
     id                  BIGINT        NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    category            VARCHAR(32)   NOT NULL DEFAULT '其他检查',
     exam_code           VARCHAR(32)   NOT NULL UNIQUE COMMENT '检查编码，如 BLOOD_FAST/US_ABD/CT_CHEST/ECG',
     name                VARCHAR(80)   NOT NULL,
     dept_id             BIGINT        NOT NULL COMMENT '所属检查科室 department.id',
@@ -268,6 +269,8 @@ DROP TABLE IF EXISTS exam_schedule_plan;
 CREATE TABLE exam_schedule_plan (
     id                  BIGINT      NOT NULL AUTO_INCREMENT PRIMARY KEY,
     exam_order_id       BIGINT      NOT NULL,
+    input_order         INT         COMMENT '医生原始勾选顺序',
+    finished_at         DATETIME    COMMENT '检查完成时间',
     step_order          INT         NOT NULL COMMENT '推荐执行顺序 1,2,3...',
     exam_code           VARCHAR(32) NOT NULL,
     exam_name           VARCHAR(80) NOT NULL,

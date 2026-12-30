@@ -166,6 +166,11 @@ export type Room = {
 }
 export type Catalog = {
   items: {
+    id: number
+    category: string
+    enabled: boolean
+    price: number
+    prepMinutes: number
     examCode: string
     name: string
     deptId: number

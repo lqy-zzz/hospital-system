@@ -29,6 +29,10 @@ public class DoctorServiceImpl implements DoctorService {
     private final AuditService audit;
     private final SchedulingService scheduler;
     private final ExamOrderMapper orders;
+
+    @org.springframework.beans.factory.annotation.Value("${smarthis.demo-data:true}")
+    private boolean demoData;
+
     private final ExamItemMapper exams;
     private final ExamSchedulePlanMapper plans;
     private final BillingRecordMapper bills;
@@ -119,7 +123,7 @@ where r.id=? and r.doctor_id=? and r.status='WAITING'
         require(
                 db.sql(
                                 "select id from registration where patient_id=? and"
-                                    + " status='IN_CONSULT' limit 1 for update")
+                                        + " status='IN_CONSULT' limit 1 for update")
                         .param(patientId.get())
                         .query(Long.class)
                         .optional()
@@ -205,7 +209,18 @@ and schedule_id in (select id from doctor_schedule where work_date=CURRENT_DATE)
     @Transactional(rollbackFor = Exception.class)
     public ExamOrder order(Exam input) {
         var reg = current(input.regId());
-        var plan = scheduler.optimize(input.examCodes(), Map.of());
+        exams.selectList(
+                new QueryWrapper<ExamItem>()
+                        .in("exam_code", input.examCodes())
+                        .orderByAsc("id")
+                        .last("for update"));
+        Map<Long, Integer> ahead = new java.util.HashMap<>();
+        if (!demoData) {
+            var counts = ExamQueues.counts(db, reg.patientId);
+            for (var room : scheduler.catalog().departments())
+                ahead.put(room.id, counts.getOrDefault(room.id, 0));
+        }
+        var plan = scheduler.optimize(input.examCodes(), ahead);
         var order = new ExamOrder();
         order.orderNo = Actor.number("EX");
         order.patientId = reg.patientId;
@@ -226,6 +241,7 @@ and schedule_id in (select id from doctor_schedule where work_date=CURRENT_DATE)
             var row = new ExamSchedulePlan();
             row.examOrderId = order.id;
             row.stepOrder = step.stepOrder();
+            row.inputOrder = input.examCodes().indexOf(step.examCode()) + 1;
             row.examCode = step.examCode();
             row.examName = step.examName();
             row.deptId = step.deptId();
@@ -236,7 +252,10 @@ and schedule_id in (select id from doctor_schedule where work_date=CURRENT_DATE)
             row.serviceMinutes = step.serviceMinutes();
             row.startOffsetMin = step.startOffsetMin();
             row.endOffsetMin = step.endOffsetMin();
-            row.reason = step.reason();
+            row.reason =
+                    step.reason().length() > 190
+                            ? step.reason().substring(0, 190) + "…"
+                            : step.reason();
             plans.insert(row);
         }
         bills.create(reg, "EXAM", order.id, order.totalAmount);
@@ -266,8 +285,8 @@ and schedule_id in (select id from doctor_schedule where work_date=CURRENT_DATE)
                 .inSql(
                         "schedule_id",
                         "select id from doctor_schedule s where work_date=CURRENT_DATE and"
-                            + " s.dept_id=registration.dept_id and"
-                            + " s.doctor_id=registration.doctor_id");
+                                + " s.dept_id=registration.dept_id and"
+                                + " s.doctor_id=registration.doctor_id");
     }
 
     private QueryWrapper<Registration> waiting() {

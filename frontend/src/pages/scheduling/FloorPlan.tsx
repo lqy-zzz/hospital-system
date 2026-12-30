@@ -13,6 +13,11 @@ export default function FloorPlan({
 }) {
   const marker = useId()
   // 每层按科室分区排列，折线路径经中间换层通道，编号与推荐步骤保持一致。
+  const floors = Math.max(3, ...steps.map((s) => s.floorNo))
+  const width = Math.max(
+    640,
+    ...steps.map((s) => 64 + steps.filter((t) => t.floorNo === s.floorNo).length * 196),
+  )
   const points = steps.map((s, i) => {
     const same = steps
       .filter((t) => t.floorNo === s.floorNo)
@@ -29,10 +34,10 @@ export default function FloorPlan({
           : 170
         : same.length === 2
           ? 170 + col * 302
-          : 128 + col * 198
-    const y = 55 + (3 - s.floorNo) * 102
+          : 156 + col * 196
+    const y = 55 + (floors - s.floorNo) * 102
     const room = rooms.find((r) => r.id === s.deptId)
-    const count = queues[s.deptId] ?? room?.currentQueueCount ?? s.queueAhead
+    const count = queues[s.deptId] ?? s.queueAhead
     const load = count * (room?.avgServiceMinutes ?? s.serviceMinutes)
     return { i, x, y, room, count, color: palette[load >= 60 ? 2 : load >= 30 ? 1 : 0], step: s }
   })
@@ -52,7 +57,12 @@ export default function FloorPlan({
         </div>
       </div>
       <div className="scroll-table">
-        <svg viewBox="0 0 640 319" role="img" aria-label="一至三楼推荐检查路线">
+        <svg
+          style={{ minWidth: width }}
+          viewBox={'0 0 ' + width + ' ' + (floors * 102 + 13)}
+          role="img"
+          aria-label="门诊楼检查路线"
+        >
           <defs>
             <marker
               id={marker}
@@ -66,14 +76,18 @@ export default function FloorPlan({
               <path d="M0 0 L10 5 L0 10Z" fill="#0f62fe" />
             </marker>
           </defs>
-          {[3, 2, 1].map((n, i) => (
+          {Array.from({ length: floors }, (_, i) => floors - i).map((n, i) => (
             <g key={n} transform={'translate(0 ' + (i * 102 + 6) + ')'}>
-              <rect x="1" width="638" height="96" fill="#f4f4f4" stroke="#e0e0e0" />
+              <rect x="1" width={width - 2} height="96" fill="#f4f4f4" stroke="#e0e0e0" />
               <rect x="1" width="51" height="96" fill="#e0e0e0" />
               <text x="26" y="55" textAnchor="middle" fontWeight="700" fontSize="18">
                 {n}F
               </text>
-              <path d="M60 46 H630 M60 54 H630" stroke="#fff" strokeWidth="6" />
+              <path
+                d={'M60 46 H' + (width - 10) + ' M60 54 H' + (width - 10)}
+                stroke="#fff"
+                strokeWidth="6"
+              />
               <path
                 d="M283 2 v21 h-28 m106 0 h-17 v-21 M260 95 v-18 h26 m57 0 h20 v18"
                 stroke="#c6c6c6"
@@ -83,8 +97,8 @@ export default function FloorPlan({
           ))}
           {points.slice(1).map(({ x, y, i }) => {
             const prev = points[i - 1],
-              lane = 297 + i * 10
-            const sameSide = prev.x < lane === x < lane
+              lane = 297 + (i % 5) * 10
+            const sameSide = prev.x === x
             const d =
               prev.y === y
                 ? 'M' +

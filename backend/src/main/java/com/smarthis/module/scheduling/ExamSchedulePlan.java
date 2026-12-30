@@ -11,6 +11,8 @@ public class ExamSchedulePlan {
 
     public Long examOrderId;
     public Integer stepOrder;
+    public Integer inputOrder;
+    public java.time.LocalDateTime finishedAt;
     public String examCode;
     public String examName;
     public Long deptId;

@@ -612,4 +612,117 @@ values (?, ?,2,1,2,1,15.00,'COMPLETED')
                 .isEqualByComparingTo("620.00");
         assertThat(request(admin, "/analytics/daily-revenue", null, 200).size()).isEqualTo(3);
     }
+
+    @Test
+    void liveRouteExcludesSimulationOtherPatientsAndUnpaidWork() throws Exception {
+        var patient = login("patient1");
+        var admin = login("admin");
+        var mine = "/scheduling/my-route";
+        var queue = "/scheduling/queue";
+        request(patient, queue, null, 403);
+        request(admin, mine, null, 403);
+        try {
+            db.sql(
+                            """
+insert into exam_order(id,order_no,reg_id,patient_id,doctor_id,total_amount,status)
+values(80001,'live-first',1,2,2,50,'SCHEDULED'),(80002,'live-mine',1,1,2,60,'SCHEDULED'),
+(80003,'live-unpaid',1,1,2,80,'PENDING_PAY')
+""")
+                    .update();
+            db.sql(
+                            """
+insert into exam_schedule_plan(id,exam_order_id,step_order,input_order,exam_code,exam_name,dept_id,floor_no,service_minutes)
+values (81001,80001,1,1,'CT_CHEST','前一位',5,1,12),
+(81002,80001,2,2,'CT_CHEST_1','前一位第二项',5,1,15),
+(81003,80002,2,1,'CT_CHEST','本次胸部检查',5,1,6),
+(81004,80002,1,2,'ECG','本次心电图',6,2,5),
+(81005,80003,1,1,'US_ABD','未缴费',4,3,10)
+""")
+                    .update();
+            db.sql(
+                            """
+insert into billing_record(bill_no,reg_id,patient_id,biz_type,biz_id,amount,status,paid_at)
+values ('live-first',1,2,'EXAM',80001,50,'PAID','2026-10-01 08:00:00'),
+('live-mine',1,1,'EXAM',80002,60,'PAID','2026-10-01 08:01:00')
+""")
+                    .update();
+            var data = request(patient, mine, null, 200);
+            assertThat(data.toString()).doesNotContain("前一位", "未缴费");
+            var plan = data.path("plan");
+            assertThat(plan.path("naiveSteps").get(0).path("queueAhead").asInt()).isOne();
+            assertThat(plan.path("naiveSteps").get(0).path("waitMinutes").asInt()).isEqualTo(27);
+            assertThat(plan.path("steps").get(0).path("examCode").asString()).isEqualTo("ECG");
+            assertThat(plan.path("savedMinutes").asInt()).isPositive();
+            request(admin, queue, null, 200);
+            request(patient, queue + "/81003/complete", "{}", 403);
+            request(admin, queue + "/81005/complete", "{}", 404);
+            request(admin, queue + "/81001/complete", "{}", 200);
+            request(admin, queue + "/81001/complete", "{}", 404);
+            request(admin, queue + "/81002/complete", "{}", 200);
+            assertThat(
+                            request(patient, mine, null, 200)
+                                    .path("plan")
+                                    .path("naiveSteps")
+                                    .get(0)
+                                    .path("queueAhead")
+                                    .asInt())
+                    .isZero();
+            request(admin, queue + "/81003/complete", "{}", 409);
+            request(admin, queue + "/81004/complete", "{}", 200);
+            request(admin, queue + "/81003/complete", "{}", 200);
+            assertThat(
+                            db.sql("select status from exam_order where id=80002")
+                                    .query(String.class)
+                                    .single())
+                    .isEqualTo("DONE");
+        } finally {
+            db.sql("delete from billing_record where bill_no in ('live-first','live-mine')")
+                    .update();
+            db.sql("delete from exam_schedule_plan where exam_order_id between 80001 and 80003")
+                    .update();
+            db.sql("delete from exam_order where id between 80001 and 80003").update();
+        }
+    }
+
+    @Test
+    void catalogManagementRestrictsEditsAndRejectsCycles() throws Exception {
+        var admin = login("admin");
+        var patient = login("patient1");
+        String catalog = "/admin/exams";
+        request(patient, catalog, null, 403);
+        var list = request(admin, catalog, null, 200).path("items");
+        assertThat(list.size()).isEqualTo(60);
+        var groups = new java.util.HashSet<String>();
+        for (var exam : list) groups.add(exam.path("category").asString());
+        assertThat(groups).hasSize(9);
+        String body =
+                """
+                {"name":"临时项目","examCode":"TEMP_EXAM","category":"专科检查","deptId":3,
+                "price":23,"durationMinutes":8,"prepMinutes":2,"requiresFasting":false,
+                "enabled":true,"prerequisites":[]}
+                """
+                        .strip();
+        request(login("dr_zhang"), catalog, body, 403);
+        request(admin, catalog, body.replace("\"deptId\":3", "\"deptId\":1"), 400);
+        try {
+            var newItem = request(admin, catalog, body, 200);
+            request(admin, catalog, body, 409);
+            String edit = "{\"id\":" + newItem.path("id").asLong() + "," + body.substring(1);
+            request(
+                    admin,
+                    catalog,
+                    edit.replace(
+                            "[]",
+                            "[{\"beforeExamCode\":\"TEMP_EXAM\",\"minGapMinutes\":0,\"reason\":\"循环\"}]"),
+                    400);
+            request(admin, catalog, edit.replace("true", "false"), 200);
+            assertThat(request(patient, "/scheduling/exam-items", null, 200).toString())
+                    .doesNotContain("TEMP_EXAM");
+            request(admin, catalog, edit, 200);
+            assertThat(request(patient, "/scheduling/exam-items", null, 200).toString())
+                    .contains("TEMP_EXAM");
+        } finally {
+            db.sql("delete from exam_item where exam_code='TEMP_EXAM'").update();
+        }
+    }
 }
