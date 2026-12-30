@@ -37,5 +37,8 @@ public class DoctorSchedule {
     public boolean expired;
 
     @TableField(exist = false)
+    public boolean dutyRequired;
+
+    @TableField(exist = false)
     public String endTime;
 }

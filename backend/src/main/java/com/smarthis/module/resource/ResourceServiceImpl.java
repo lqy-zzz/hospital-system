@@ -216,6 +216,7 @@ limit 1 for update
             var end = ClinicHours.end(slot.timeSlot, unit.amMinutes, unit.pmMinutes);
             slot.endTime = end.toString();
             slot.expired = ClinicHours.expired(slot.workDate, end, now);
+            slot.dutyRequired = slot.workDate.equals(now.toLocalDate());
         }
         attachDoctorNames(list);
         return list;
@@ -237,7 +238,7 @@ limit 1 for update
             var doctor = doctors.get(slot.doctorId);
             if (doctor != null) {
                 slot.doctorName = doctor.realName;
-                slot.doctorOnDutyStatus = doctor.onDutyStatus;
+                slot.doctorOnDutyStatus = doctor.effectiveDuty();
             }
         }
     }
@@ -282,8 +283,9 @@ limit 1 for update
         var created = slots.selectById(slot.id);
         created.endTime = end.toString();
         created.expired = false;
+        created.dutyRequired = created.workDate.equals(hours.now().toLocalDate());
         created.doctorName = doctor.realName;
-        created.doctorOnDutyStatus = doctor.onDutyStatus;
+        created.doctorOnDutyStatus = doctor.effectiveDuty();
         return created;
     }
 }

@@ -66,6 +66,22 @@ public class RegistrationServiceImpl implements RegistrationService {
         }
         var slot = found(schedules.selectById(scheduleId));
         hours.check(slot.id);
+        // 同日挂号与暂停、离岗共用医生行锁。正在接诊不影响下一位患者排队。
+        if (slot.workDate.equals(hours.now().toLocalDate())) {
+            require(
+                    db.sql(
+                                    """
+select id from sys_user where id=? and role='DOCTOR' and dept_id=?
+and enabled=1 and pending_review=0 and on_duty_status='ON_DUTY'
+and duty_date=current_date for update
+""")
+                            .params(slot.doctorId, slot.deptId)
+                            .query(Long.class)
+                            .optional()
+                            .isPresent(),
+                    409,
+                    "该医生今日未打卡或已暂停接诊，请选择其他在岗医生或预约其他日期");
+        }
         require(
                 db.sql(
                                 """

@@ -72,7 +72,9 @@ public class DoctorServiceImpl implements DoctorService {
     @Transactional(rollbackFor = Exception.class)
     public Duty duty(Duty input) {
         changed(
-                db.sql("update sys_user set on_duty_status=? where id=?")
+                db.sql(
+                                "update sys_user set on_duty_status=?,duty_date=current_date where"
+                                        + " id=? and role='DOCTOR' and enabled=1")
                         .params(input.onDutyStatus(), Actor.id())
                         .update());
         return input;
@@ -154,7 +156,7 @@ where r.id=? and r.doctor_id=? and r.status in ('WAITING','RETURN_WAIT')
 update registration set status='IN_CONSULT', consult_start=CURRENT_TIMESTAMP,consult_end=null
 where id=? and doctor_id=? and status in ('WAITING','RETURN_WAIT')
 and exists(select 1 from billing_record where biz_id=? and biz_type='REG' and status='PAID')
-and exists(select 1 from sys_user where id=? and dept_id=registration.dept_id and on_duty_status='ON_DUTY')
+and exists(select 1 from sys_user where id=? and dept_id=registration.dept_id and on_duty_status='ON_DUTY' and duty_date=current_date)
 and (status='RETURN_WAIT' or schedule_id in (select id from doctor_schedule where work_date=CURRENT_DATE))
 """)
                         .params(regId, Actor.id(), regId, Actor.id())

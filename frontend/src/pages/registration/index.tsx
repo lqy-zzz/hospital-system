@@ -44,6 +44,7 @@ type Slot = {
   status: 'OPEN' | 'FULL' | 'CLOSED'
   version: number
   doctorName?: string | null
+  dutyRequired: boolean
   doctorOnDutyStatus: User['onDutyStatus']
 }
 
@@ -133,6 +134,14 @@ function money(value: number) {
 
 function messageOf(e: unknown) {
   return e instanceof Error ? e.message : '操作失败，请稍后重试'
+}
+
+function unavailableToday(slot: Slot) {
+  return slot.dutyRequired && slot.doctorOnDutyStatus !== 'ON_DUTY'
+}
+
+function available(slot: Slot) {
+  return !slot.expired && slot.status === 'OPEN' && slot.remainQuota > 0 && !unavailableToday(slot)
 }
 
 const dutyLabels = { ON_DUTY: '在岗接诊', PAUSED: '暂停接诊', OFF_DUTY: '未打卡' }
@@ -409,6 +418,8 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
       )
       return
     }
+    if (unavailableToday(slot))
+      return setError('今日仅限在岗医生挂号，请选择其他医生或预约其他日期。')
     if (hasConflict(slot)) return setError(duplicateMessage)
     if (
       !window.confirm(
@@ -523,6 +534,7 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
         r.timeSlot === slot.timeSlot,
     )
   }
+  const candidates = schedules?.filter((s) => available(s) && !hasConflict(s)) ?? []
   const selectedSlot = receipt?.slot
   const receiptDept = receipt ? deptById.get(receipt.reg.deptId) : undefined
 
@@ -565,7 +577,8 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
             const slots = daySlots?.filter(
               (s) => s.deptId === d.id && s.status !== 'CLOSED' && !s.expired,
             )
-            const left = slots?.reduce((n, s) => n + s.remainQuota, 0)
+            const left = slots?.filter(available).reduce((n, s) => n + s.remainQuota, 0)
+            const waitingForDuty = slots?.some((s) => unavailableToday(s) && s.remainQuota > 0)
             return (
               <button
                 key={d.id}
@@ -584,7 +597,9 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                         ? '暂无号源'
                         : left
                           ? '余 ' + left + ' 号'
-                          : '已约满'}
+                          : waitingForDuty
+                            ? '暂不可挂'
+                            : '已约满'}
                 </span>
               </button>
             )
@@ -835,31 +850,19 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
               <div className="actions">
                 <button
                   className="outline-btn"
-                  disabled={!deptId || busy || loading || !schedules?.length}
+                  disabled={!deptId || busy || loading || !candidates.length || !patient}
                   onClick={() => {
-                    const candidate = schedules
-                      ?.filter(
-                        (s) =>
-                          !s.expired &&
-                          s.status === 'OPEN' &&
-                          s.remainQuota > 0 &&
-                          !hasConflict(s) &&
-                          s.workDate >= initialDate,
+                    const candidate = candidates.slice().sort((a, b) => {
+                      const rank = (s: Slot) =>
+                        s.timeSlot === 'AM' ? 0 : s.timeSlot === 'PM' ? 1 : 2
+                      const used = (s: Slot) => 1 - s.remainQuota / Math.max(1, s.totalQuota)
+                      return (
+                        rank(a) - rank(b) ||
+                        used(a) - used(b) ||
+                        b.remainQuota - a.remainQuota ||
+                        a.id - b.id
                       )
-                      .sort((a, b) => {
-                        const rank = (s: Slot) =>
-                          s.timeSlot === 'AM' ? 0 : s.timeSlot === 'PM' ? 1 : 2
-                        const duty = (s: Slot) =>
-                          s.workDate === initialDate && s.doctorOnDutyStatus === 'ON_DUTY' ? 0 : 1
-                        const used = (s: Slot) => 1 - s.remainQuota / Math.max(1, s.totalQuota)
-                        return (
-                          rank(a) - rank(b) ||
-                          duty(a) - duty(b) ||
-                          used(a) - used(b) ||
-                          b.remainQuota - a.remainQuota ||
-                          a.id - b.id
-                        )
-                      })[0]
+                    })[0]
                     if (!candidate) return setError('所选门诊当天没有符合条件的号源。')
                     void book(candidate)
                   }}
@@ -867,7 +870,7 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                   智能分配号源
                 </button>
                 <small className="hint">
-                  选择门诊和日期后，优先推荐较早、负荷较低的可预约班次。
+                  当天仅可挂在岗医生，未来预约不受打卡影响。智能分配优先选择较早、负荷较低的可约班次。
                 </small>
               </div>
               {scheduleError && <p role="alert">{scheduleError}</p>}
@@ -885,6 +888,7 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                 const remain = Math.max(0, slot.remainQuota)
                 const usedPct = total > 0 ? Math.round(((total - remain) / total) * 100) : 100
                 const full = slot.expired || remain === 0 || slot.status !== 'OPEN'
+                const blocked = unavailableToday(slot) && !full
                 const duplicate = hasConflict(slot)
                 const tight = !full && remain <= Math.max(1, Math.ceil(total * 0.2))
                 const bar = full ? 'bg-rose-500' : tight ? 'bg-amber-500' : 'bg-emerald-500'
@@ -904,25 +908,29 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                         <span className="text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-600">
                           {doctorName(slot.doctorId)}
                         </span>
-                        <span
-                          className="badge"
-                          style={{
-                            color:
-                              slot.doctorOnDutyStatus === 'ON_DUTY'
-                                ? '#126534'
-                                : slot.doctorOnDutyStatus === 'PAUSED'
-                                  ? '#934500'
-                                  : '#525252',
-                            background:
-                              slot.doctorOnDutyStatus === 'ON_DUTY'
-                                ? '#defbe6'
-                                : slot.doctorOnDutyStatus === 'PAUSED'
-                                  ? '#fff2d9'
-                                  : '#e0e0e0',
-                          }}
-                        >
-                          {dutyLabels[slot.doctorOnDutyStatus] ?? '未打卡'}
-                        </span>
+                        {slot.dutyRequired ? (
+                          <span
+                            className="badge"
+                            style={{
+                              color:
+                                slot.doctorOnDutyStatus === 'ON_DUTY'
+                                  ? '#126534'
+                                  : slot.doctorOnDutyStatus === 'PAUSED'
+                                    ? '#934500'
+                                    : '#525252',
+                              background:
+                                slot.doctorOnDutyStatus === 'ON_DUTY'
+                                  ? '#defbe6'
+                                  : slot.doctorOnDutyStatus === 'PAUSED'
+                                    ? '#fff2d9'
+                                    : '#e0e0e0',
+                            }}
+                          >
+                            {dutyLabels[slot.doctorOnDutyStatus] ?? '未打卡'}
+                          </span>
+                        ) : (
+                          !slot.expired && <span className="badge">预约班次</span>
+                        )}
                         {full && (
                           <span className="text-xs px-2 py-0.5 rounded bg-rose-50 text-rose-700">
                             {slot.expired
@@ -956,7 +964,7 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                                   : 'text-emerald-700 font-semibold'
                             }
                           >
-                            剩余 {remain} 号
+                            {blocked ? '今日暂不可挂' : '剩余 ' + remain + ' 号'}
                           </span>
                         </div>
                         <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
@@ -970,13 +978,15 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                     <div className="w-full sm:w-[132px] shrink-0">
                       <button
                         className="primary"
-                        disabled={loading || busy || full || !patient || duplicate}
+                        disabled={loading || busy || !available(slot) || !patient || duplicate}
                         aria-label={
                           duplicate
                             ? '同时段已挂号'
-                            : full
-                              ? `无余号：${dept?.name ?? ''} ${slotNames[slot.timeSlot]}`
-                              : '立即挂号'
+                            : blocked
+                              ? '暂不可挂'
+                              : full
+                                ? `无余号：${dept?.name ?? ''} ${slotNames[slot.timeSlot]}`
+                                : '立即挂号'
                         }
                         title={
                           !patient ? (isPatient ? '未绑定本人档案' : '请先选定代挂患者') : undefined
@@ -986,11 +996,13 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                         <ClipboardPlus size={17} />
                         {duplicate
                           ? '同时段已挂号'
-                          : slot.expired
-                            ? '已结束'
-                            : full
-                              ? '无余号'
-                              : '立即挂号'}
+                          : blocked
+                            ? '暂不可挂'
+                            : slot.expired
+                              ? '已结束'
+                              : full
+                                ? '无余号'
+                                : '立即挂号'}
                       </button>
                       {duplicate && <p className="hint mt-1">{duplicateMessage}</p>}
                     </div>

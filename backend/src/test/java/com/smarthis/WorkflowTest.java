@@ -135,6 +135,128 @@ class WorkflowTest extends IntegrationTest {
         }
     }
 
+    @Test
+    void todayRequiresFreshDoctorClockInButFutureBookingsRemainOpen() throws Exception {
+        var manager =
+                context.getBean(org.springframework.transaction.PlatformTransactionManager.class);
+        var tx =
+                manager.getTransaction(
+                        new org.springframework.transaction.support.DefaultTransactionDefinition());
+        try {
+            // 使用独立档案，避免其他流程留下的同一时段挂号触发防重。
+            db.sql("update patient_profile set user_id=null where user_id=6").update();
+            db.sql(
+                            "insert into patient_profile(user_id,patient_no,name,gender)"
+                                + " values(6,'DUTY-FRESH','打卡联测','OTHER')")
+                    .update();
+            long patientId =
+                    db.sql("select id from patient_profile where user_id=6")
+                            .query(Long.class)
+                            .single();
+            var doctor = login("dr_zhang");
+            var patient = login("patient1");
+            var cashier = login("cashier1");
+            var admin = login("admin");
+            String duty = "/doctor/duty-status";
+            String book = "/registrations";
+            String body = "{\"patientId\":" + patientId + ",\"scheduleId\":1}";
+            var tomorrow = java.time.LocalDate.now().plusDays(1);
+            db.sql("update doctor_schedule set work_date=? where id=2").param(tomorrow).update();
+            var version =
+                    db.sql("select version from doctor_schedule where id=1")
+                            .query(Integer.class)
+                            .single();
+            var count = db.sql("select count(*) from billing_record").query(Long.class).single();
+            db.sql("update sys_user set on_duty_status='ON_DUTY',duty_date=? where id=2")
+                    .param(tomorrow.minusDays(2))
+                    .update();
+            assertThat(request(doctor, "/auth/me", null, 200).path("onDutyStatus").asString())
+                    .isEqualTo("OFF_DUTY");
+            var slot = request(patient, "/schedules", null, 200).get(0);
+            assertThat(slot.path("dutyRequired").asBoolean()).isTrue();
+            assertThat(slot.path("doctorOnDutyStatus").asString()).isEqualTo("OFF_DUTY");
+            request(patient, book, body, 409);
+            for (var state : List.of("OFF_DUTY", "PAUSED")) {
+                request(doctor, duty, "{\"onDutyStatus\":\"" + state + "\"}", 200);
+                for (String token : List.of(patient, cashier, admin))
+                    request(token, book, body, 409);
+                assertThat(
+                                request(patient, "/schedules", null, 200)
+                                        .get(0)
+                                        .path("doctorOnDutyStatus")
+                                        .asString())
+                        .isEqualTo(state);
+            }
+            assertThat(
+                            db.sql("select version from doctor_schedule where id=1")
+                                    .query(Integer.class)
+                                    .single())
+                    .isEqualTo(version);
+            assertThat(db.sql("select count(*) from billing_record").query(Long.class).single())
+                    .isEqualTo(count);
+            assertThat(
+                            request(patient, "/schedules?date=" + tomorrow, null, 200)
+                                    .get(0)
+                                    .path("dutyRequired")
+                                    .asBoolean())
+                    .isFalse();
+            request(patient, book, "{\"patientId\":" + patientId + ",\"scheduleId\":2}", 200);
+            request(doctor, duty, "{\"onDutyStatus\":\"OFF_DUTY\"}", 200);
+            request(cashier, book, "{\"patientId\":2,\"scheduleId\":2}", 200);
+            request(doctor, duty, "{\"onDutyStatus\":\"ON_DUTY\"}", 200);
+            request(patient, book, body, 200);
+        } finally {
+            manager.rollback(tx);
+        }
+    }
+
+    @Test
+    void busyDoctorCanTakeAnotherBookingButMustFinishBeforeCallingNextPatient() throws Exception {
+        var manager =
+                context.getBean(org.springframework.transaction.PlatformTransactionManager.class);
+        var tx =
+                manager.getTransaction(
+                        new org.springframework.transaction.support.DefaultTransactionDefinition());
+        try {
+            var doctor = login("dr_zhang");
+            var desk = login("cashier1");
+            long first = 0;
+            for (int id = 1; id <= 2; id++) {
+                var reg =
+                        request(
+                                        desk,
+                                        "/registrations",
+                                        "{\"patientId\":" + id + ",\"scheduleId\":1}",
+                                        200)
+                                .path("id")
+                                .asLong();
+                var bill =
+                        db.sql("select id from billing_record where biz_type='REG' and biz_id=?")
+                                .param(reg)
+                                .query(Long.class)
+                                .single();
+                request(desk, "/billing/" + bill + "/pay", "{\"payMethod\":\"MOCK_CASH\"}", 200);
+                if (id == 1) {
+                    first = reg;
+                    request(doctor, "/doctor/registrations/" + first + "/call", "{}", 200);
+                } else {
+                    String call = "/doctor/registrations/" + reg + "/call";
+                    request(doctor, call, "{}", 409);
+                    assertThat(
+                                    db.sql("select status from registration where id=?")
+                                            .param(reg)
+                                            .query(String.class)
+                                            .single())
+                            .isEqualTo("WAITING");
+                    request(doctor, "/doctor/registrations/" + first + "/finish", "{}", 200);
+                    request(doctor, call, "{}", 200);
+                }
+            }
+        } finally {
+            manager.rollback(tx);
+        }
+    }
+
     private void pastVisit(long patientId) {
         db.sql(
                         """
