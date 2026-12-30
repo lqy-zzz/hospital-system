@@ -144,6 +144,7 @@ DROP TABLE IF EXISTS drug;
 CREATE TABLE drug (
     id              BIGINT        NOT NULL AUTO_INCREMENT PRIMARY KEY,
     drug_code       VARCHAR(32)   NOT NULL UNIQUE COMMENT '药品编码',
+    pharmacy_type   VARCHAR(8) NOT NULL DEFAULT 'WEST',
     name            VARCHAR(100)  NOT NULL COMMENT '药品名称',
     category        VARCHAR(50)   NOT NULL COMMENT '药理分类（如 青霉素类/头孢类/抗凝药）',
     spec            VARCHAR(80)   NOT NULL COMMENT '规格（如 0.5g*24粒/盒）',
@@ -185,6 +186,7 @@ DROP TABLE IF EXISTS prescription;
 CREATE TABLE prescription (
     id              BIGINT        NOT NULL AUTO_INCREMENT PRIMARY KEY,
     rx_no           VARCHAR(32)   NOT NULL UNIQUE COMMENT '处方号',
+    pharmacy_type   VARCHAR(8) NOT NULL DEFAULT 'WEST',
     reg_id          BIGINT        NOT NULL,
     patient_id      BIGINT        NOT NULL,
     doctor_id       BIGINT        NOT NULL,
@@ -280,6 +282,7 @@ CREATE TABLE exam_schedule_plan (
     report_text         VARCHAR(2000),
     step_order          INT         NOT NULL COMMENT '推荐执行顺序 1,2,3...',
     exam_code           VARCHAR(32) NOT NULL,
+    order_price     DECIMAL(10,2),
     exam_name           VARCHAR(80) NOT NULL,
     dept_id             BIGINT      NOT NULL,
     floor_no            INT         NOT NULL,

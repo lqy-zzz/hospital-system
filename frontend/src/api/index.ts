@@ -136,6 +136,7 @@ export function normalizeCongestion(row: Congestion) {
 }
 export type DailyRevenue = { day: string; bizType: 'REG' | 'RX' | 'EXAM'; amount: number }
 export type Drug = {
+  pharmacyType: 'WEST' | 'TCM'
   id: number
   name: string
   unit: string

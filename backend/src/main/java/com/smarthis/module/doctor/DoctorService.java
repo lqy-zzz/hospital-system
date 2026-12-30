@@ -28,7 +28,7 @@ public interface DoctorService {
             @Positive Long replacesId,
             @NotEmpty List<@Valid @NotNull Line> items) {}
 
-    record Issued(Prescription prescription, AuditService.Report audit) {}
+    record Issued(Prescription prescription, AuditService.Report audit, List<Prescription> prescriptions) {}
 
     record Exam(@Positive long regId, @NotEmpty List<@NotBlank String> examCodes) {}
 

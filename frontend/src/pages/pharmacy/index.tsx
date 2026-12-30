@@ -1,5 +1,5 @@
 import { useRef, useEffect, useState, type FormEvent } from 'react'
-import { get, post, type Drug } from '../../api'
+import { get, post, type Drug, type User } from '../../api'
 
 type Inventory = Drug & { stockQty: number; safetyStock: number; lowStock: boolean }
 type Pending = {
@@ -9,7 +9,13 @@ type Pending = {
   items: { id: number; drugName: string; qty: number; dosageUsage: string }[]
 }
 
-export default function Pharmacy() {
+export default function Pharmacy({ user }: { user: User }) {
+  const [unit, setUnit] = useState('药房')
+  useEffect(() => {
+    get<{ id: number; name: string }[]>('/departments')
+      .then((rows) => setUnit(rows.find((row) => row.id === user.deptId)?.name ?? '药房'))
+      .catch(() => setUnit('药房'))
+  }, [user.deptId])
   const [drugs, setDrugs] = useState<Inventory[]>([])
   const [pending, setPending] = useState<Pending[]>([])
   const [busy, setBusy] = useState(true)
@@ -88,7 +94,7 @@ export default function Pharmacy() {
   return (
     <>
       <div className="pagehead">
-        <h1>西药房发药</h1>
+        <h1>{unit}发药</h1>
         <button
           className="outline-btn"
           disabled={busy}
@@ -159,7 +165,15 @@ export default function Pharmacy() {
               {drugs.map((drug) => (
                 <tr key={drug.id}>
                   <td>
-                    <b>{drug.name}</b>
+                    <b>{drug.name}</b> <small>{drug.pharmacyType === 'TCM' ? '中药' : '西药'}</small>
+                    {user.role === 'ADMIN' && (
+                      <button className="textlink ml-2" disabled={busy} onClick={() => {
+                        const type = drug.pharmacyType === 'TCM' ? 'WEST' : 'TCM'
+                        const target = type === 'TCM' ? '中药房' : '西药房'
+                        if (window.confirm(`将${drug.name}调整至${target}？`))
+                          void write(`/pharmacy/drugs/${drug.id}/assignment`, { pharmacyType: type }, `已调整至${target}`)
+                      }}>调整归属</button>
+                    )}
                   </td>
                   <td>{drug.spec}</td>
                   <td>
@@ -226,6 +240,11 @@ export default function Pharmacy() {
               />
             </label>
           ))}
+          {user.role === 'ADMIN' && (
+            <label className="field">归属药房
+              <select name="pharmacyType"><option value="WEST">西药房</option><option value="TCM">中药房</option></select>
+            </label>
+          )}
           <button className="outline-btn" disabled={busy}>
             保存药品
           </button>

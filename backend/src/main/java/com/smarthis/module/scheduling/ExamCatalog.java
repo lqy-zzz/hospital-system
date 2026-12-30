@@ -27,6 +27,9 @@ public final class ExamCatalog {
 
     public static void install(JdbcClient db) {
         column(db, "exam_item", "category", "varchar(32) not null default '其他检查'");
+        column(db, "exam_schedule_plan", "order_price", "decimal(10,2)");
+        column(db, "prescription", "pharmacy_type", "varchar(8) not null default 'WEST'");
+        column(db, "drug", "pharmacy_type", "varchar(8) not null default 'WEST'");
         column(db, "exam_schedule_plan", "input_order", "int");
         column(db, "exam_schedule_plan", "finished_at", "datetime");
         column(db, "exam_schedule_plan", "technician_id", "bigint");

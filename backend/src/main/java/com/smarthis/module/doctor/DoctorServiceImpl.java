@@ -173,7 +173,50 @@ and (status='RETURN_WAIT' or schedule_id in (select id from doctor_schedule wher
                         input.items().stream()
                                 .map(i -> new AuditService.Item(i.drugId(), i.qty()))
                                 .toList());
+        var selected = new HashMap<Long, com.smarthis.module.pharmacy.Drug>();
+        // 与药品归属调整共用药品行锁，避免开单读到变更前的药房。
+        drugs.selectList(new QueryWrapper<com.smarthis.module.pharmacy.Drug>()
+                .in("id", input.items().stream().map(Line::drugId).distinct().toList())
+                .eq("enabled", 1).orderByAsc("id").last("for update"))
+                .forEach(drug -> selected.put(drug.id, drug));
+        Map<String, List<PrescriptionItem>> routed = new LinkedHashMap<>();
+        for (var item : input.items()) {
+            var drug = found(selected.get(item.drugId()));
+            var line = new PrescriptionItem();
+            line.drugId = drug.id;
+            line.drugName = drug.name;
+            line.unitPrice = drug.price;
+            line.qty = item.qty();
+            line.dosageUsage = item.dosageUsage();
+            line.subtotal = drug.price.multiply(BigDecimal.valueOf(item.qty()));
+            routed.computeIfAbsent(drug.pharmacyType, key -> new ArrayList<>()).add(line);
+        }
+        if (routed.containsKey("TCM")) {
+            require(com.smarthis.module.pharmacy.PharmacyScope.canPrescribeTcm(db),
+                    403, "中药须由中医科医生开具");
+        }
+        if (input.replacesId() != null) {
+            var previous = db.sql("""
+                    select pharmacy_type from prescription where reg_id=? and id=?
+                    and status='RETURNED' for update
+                    """).params(reg.id, input.replacesId()).query(String.class).optional();
+            require(previous.isPresent(), 409, "该退回处方已处理或不属于本次就诊");
+            require(routed.keySet().equals(Set.of(previous.orElseThrow())), 400,
+                    "退回重开时须保留原药房，其他药房请另开处方");
+            if (!"BLOCK".equals(report.status())) {
+                changed(db.sql("update prescription set status='REPLACED' where id=? and status='RETURNED'")
+                        .param(input.replacesId()).update());
+            }
+        }
+        var issued = routed.entrySet().stream()
+                .map(group -> issue(reg, input, report, group.getKey(), group.getValue())).toList();
+        return new Issued(issued.getFirst(), report, issued);
+    }
+
+    private Prescription issue(Registration reg, Rx input, AuditService.Report report,
+            String pharmacyType, List<PrescriptionItem> details) {
         var rx = new Prescription();
+        rx.pharmacyType = pharmacyType;
         rx.regId = reg.id;
         rx.patientId = reg.patientId;
         rx.doctorId = reg.doctorId;
@@ -188,57 +231,35 @@ and (status='RETURN_WAIT' or schedule_id in (select id from doctor_schedule wher
         boolean block = "BLOCK".equals(report.status());
         rx.status = block ? "AUDIT_BLOCKED" : "PENDING_REVIEW";
         rx.replacesId = input.replacesId();
-        if (rx.replacesId != null) {
-            require(
-                    db.sql(
-                                    "select id from prescription where reg_id=? and id=? and"
-                                            + " status='RETURNED' for update")
-                            .params(reg.id, rx.replacesId)
-                            .query(Long.class)
-                            .optional()
-                            .isPresent(),
-                    409,
-                    "该退回处方已处理或不属于本次就诊");
-            if (!block)
-                changed(
-                        db.sql(
-                                        "update prescription set status='REPLACED' where id=? and"
-                                                + " status='RETURNED'")
-                                .param(rx.replacesId)
-                                .update());
-        }
-        rx.totalAmount = BigDecimal.ZERO;
-        List<PrescriptionItem> details = new ArrayList<>();
-        for (var item : input.items()) {
-            var drug = found(drugs.selectById(item.drugId()));
-            var line = new PrescriptionItem();
-            line.drugId = drug.id;
-            line.drugName = drug.name;
-            line.unitPrice = drug.price;
-            line.qty = item.qty();
-            line.dosageUsage = item.dosageUsage();
-            line.subtotal = drug.price.multiply(BigDecimal.valueOf(item.qty()));
-            rx.totalAmount = rx.totalAmount.add(line.subtotal);
-            details.add(line);
-        }
+        rx.totalAmount = details.stream().map(line -> line.subtotal)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
         prescriptions.insert(rx);
         for (var line : details) {
             line.prescriptionId = rx.id;
             lines.insert(line);
         }
-        return new Issued(rx, report);
+        return rx;
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public ExamOrder order(Exam input) {
         var reg = current(input.regId());
-        exams.selectList(
+        var chosen = exams.selectList(
                 new QueryWrapper<ExamItem>()
                         .in("exam_code", input.examCodes())
                         .orderByAsc("id")
                         .last("for update"));
         Map<Long, Integer> ahead = new java.util.HashMap<>();
+        for (long room : chosen.stream().map(e -> e.deptId).distinct().sorted().toList()) {
+                var staff = db.sql("""
+                        select u.id from sys_user u join department d on d.id=u.dept_id
+                        where d.id=? and d.enabled=1 and u.role='TECH' and u.enabled=1
+                        and u.pending_review=0 and u.on_duty_status='ON_DUTY'
+                        order by u.id limit 1 for update
+                        """).param(room).query(Long.class).optional();
+                require(staff.isPresent(), 409, "检查室当前无在岗医技人员，请更换项目或稍后开单");
+        }
         if (!demoData) {
             var counts = ExamQueues.counts(db, reg.patientId);
             for (var room : scheduler.catalog().departments())
@@ -250,12 +271,9 @@ and (status='RETURN_WAIT' or schedule_id in (select id from doctor_schedule wher
         order.patientId = reg.patientId;
         order.regId = reg.id;
         order.doctorId = reg.doctorId;
-        order.totalAmount =
-                exams
-                        .selectList(new QueryWrapper<ExamItem>().in("exam_code", input.examCodes()))
-                        .stream()
-                        .map(e -> e.price)
-                        .reduce(BigDecimal.ZERO, BigDecimal::add);
+        var prices = new HashMap<String, BigDecimal>();
+        chosen.forEach(e -> prices.put(e.examCode, e.price));
+        order.totalAmount = prices.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
         order.naiveMinutes = plan.naiveMinutes();
         order.optimizedMinutes = plan.optimizedMinutes();
         order.savedMinutes = plan.savedMinutes();
@@ -268,6 +286,7 @@ and (status='RETURN_WAIT' or schedule_id in (select id from doctor_schedule wher
             row.inputOrder = input.examCodes().indexOf(step.examCode()) + 1;
             row.examCode = step.examCode();
             row.examName = step.examName();
+            row.orderPrice = prices.get(step.examCode());
             row.deptId = step.deptId();
             row.floorNo = step.floorNo();
             row.queueAhead = step.queueAhead();

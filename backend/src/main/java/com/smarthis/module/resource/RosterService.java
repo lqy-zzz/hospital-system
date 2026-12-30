@@ -67,7 +67,20 @@ order by s.work_date, case s.time_slot when 'AM' then 1 when 'PM' then 2 else 3 
                         .query(Integer.class)
                         .optional();
         if (minutes.isEmpty()) return 0;
-        int quota = Math.max(1, 180 / minutes.get());
+        int capacity = Math.max(1, 180 / minutes.get());
+        Map<DayShift, List<Integer>> demand = new HashMap<>();
+        for (var sample : db.sql("""
+                select s.work_date,s.time_slot,count(r.id)
+                from doctor_schedule s left join registration r on r.schedule_id=s.id
+                    and r.status<>'CANCELLED'
+                where s.dept_id=? and s.work_date>=? and s.work_date<? and s.status<>'CLOSED'
+                group by s.id,s.work_date,s.time_slot
+                """).params(dept, today.minusDays(28), today)
+                .query((rs, row) -> new Demand(rs.getDate(1).toLocalDate(), rs.getString(2), rs.getInt(3)))
+                .list()) {
+            demand.computeIfAbsent(new DayShift(sample.date().getDayOfWeek(), sample.shift()),
+                    key -> new ArrayList<>()).add(sample.registrations());
+        }
         var doctors =
                 db.sql(
                                 """
@@ -109,11 +122,18 @@ and role='DOCTOR' order by id for update
                 loads.computeIfAbsent(day, k -> new Load());
             }
             // 优先覆盖同科出诊较少的日期，人数相同时交替上下午。
-            candidates.sort(Comparator.comparingInt(day -> loads.get(day).total()));
+            candidates.sort(Comparator.<LocalDate>comparingInt(day -> loads.get(day).total())
+                    .thenComparing(Comparator.comparingInt((LocalDate day) ->
+                            forecast(demand, day, "AM") + forecast(demand, day, "PM")).reversed()));
             for (var day : candidates) {
                 if (!canAdd(days, day)) continue;
                 var load = loads.get(day);
-                String shift = load.shift(day, doctor);
+                int am = forecast(demand, day, "AM");
+                int pm = forecast(demand, day, "PM");
+                String shift = load.shift(day, doctor, am, pm);
+                int expected = "AM".equals(shift) ? am : pm;
+                int quota = expected < 0 ? capacity
+                        : Math.min(capacity, Math.max((capacity + 1) / 2, expected + Math.max(1, capacity / 10)));
                 db.sql(
                                 """
 insert into doctor_schedule(doctor_id,dept_id,work_date,time_slot,total_quota,remain_quota)
@@ -127,6 +147,17 @@ values(?,?,?,?,?,?)
             }
         }
         return created;
+    }
+
+    private record DayShift(java.time.DayOfWeek weekday, String shift) {}
+
+    private record Demand(LocalDate date, String shift, int registrations) {}
+
+    private static int forecast(Map<DayShift, List<Integer>> history, LocalDate day, String shift) {
+        var samples = history.getOrDefault(new DayShift(day.getDayOfWeek(), shift), List.of());
+        if (samples.size() < 2) return -1;
+        int total = samples.stream().mapToInt(Integer::intValue).sum();
+        return total == 0 ? -1 : (int) Math.ceil((double) total / samples.size());
     }
 
     private static boolean canAdd(Set<LocalDate> days, LocalDate day) {
@@ -150,7 +181,14 @@ values(?,?,?,?,?,?)
             return am + pm;
         }
 
-        String shift(LocalDate date, long doctor) {
+        String shift(LocalDate date, long doctor, int amDemand, int pmDemand) {
+            if (am == 0 && pm > 0) return "AM";
+            if (pm == 0 && am > 0) return "PM";
+            if (amDemand >= 0 && pmDemand >= 0) {
+                int amPressure = amDemand * (pm + 1);
+                int pmPressure = pmDemand * (am + 1);
+                if (amPressure != pmPressure) return amPressure > pmPressure ? "AM" : "PM";
+            }
             if (am == pm) return (date.toEpochDay() + doctor) % 2 == 0 ? "AM" : "PM";
             return am < pm ? "AM" : "PM";
         }

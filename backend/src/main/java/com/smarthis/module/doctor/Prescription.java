@@ -24,6 +24,7 @@ public class Prescription {
     public String reviewNote;
     public Long replacesId;
     public String status;
+    public String pharmacyType;
     public Long dispensedBy;
     public LocalDateTime dispensedAt;
     public LocalDateTime createdAt;

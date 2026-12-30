@@ -386,7 +386,7 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
       return
     }
     if (hasConflict(slot)) return setError(duplicateMessage)
-    if (!window.confirm('确认给' + patient.name + '办理挂号，挂号费 ' + money(slot.regFee) + '？'))
+    if (!window.confirm(`确认给${patient.name}办理挂号？${slot.workDate} ${slotNames[slot.timeSlot]} ${doctorName(slot.doctorId)}，挂号费 ${money(slot.regFee)}。`))
       return
     setBusy(true)
     setError('')
@@ -802,6 +802,22 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
             </div>
 
             <div className="mt-5 grid gap-3">
+              <div className="actions">
+                <button className="outline-btn" disabled={!deptId || busy || loading || !schedules?.length}
+                  onClick={() => {
+                    const candidate = schedules?.filter((s) => s.status === 'OPEN' && s.remainQuota > 0
+                      && !hasConflict(s) && s.workDate >= initialDate).sort((a, b) => {
+                        const rank = (s: Slot) => s.timeSlot === 'AM' ? 0 : s.timeSlot === 'PM' ? 1 : 2
+                        const duty = (s: Slot) => s.workDate === initialDate && s.doctorOnDutyStatus === 'ON_DUTY' ? 0 : 1
+                        const used = (s: Slot) => 1 - s.remainQuota / Math.max(1, s.totalQuota)
+                        return rank(a) - rank(b) || duty(a) - duty(b) || used(a) - used(b)
+                          || b.remainQuota - a.remainQuota || a.id - b.id
+                      })[0]
+                    if (!candidate) return setError('所选门诊当天没有符合条件的号源。')
+                    void book(candidate)
+                  }}>智能分配号源</button>
+                <small className="hint">选择门诊和日期后，优先推荐较早、负荷较低的可预约班次。</small>
+              </div>
               {scheduleError && <p role="alert">{scheduleError}</p>}
               {!schedules && !error && !scheduleError && (
                 <p className="hint">正在加载排班与号源…</p>

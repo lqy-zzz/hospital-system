@@ -28,6 +28,8 @@ public class JourneyController {
             int queueNumber,
             String status,
             String payment,
+            java.math.BigDecimal paidTotal,
+            java.math.BigDecimal dueTotal,
             String diagnosis,
             String advice) {}
 
@@ -36,6 +38,7 @@ public class JourneyController {
             long regId,
             String examName,
             String room,
+            java.math.BigDecimal price,
             int floorNo,
             String status,
             String reportText,
@@ -46,6 +49,7 @@ public class JourneyController {
             long id,
             long regId,
             String rxNo,
+            String pharmacyType,
             String status,
             String reviewNote,
             LocalDateTime dispensedAt) {}
@@ -61,7 +65,10 @@ public class JourneyController {
                 db.sql(
                                 """
 select r.id,r.reg_no,d.name as department,u.real_name as doctor_name,s.work_date,r.queue_number,
-r.status,b.status as payment,m.diagnosis,m.advice
+r.status,b.status as payment,
+(select coalesce(sum(a.amount),0) from billing_record a where a.reg_id=r.id and a.status='PAID') as paid_total,
+(select coalesce(sum(a.amount),0) from billing_record a where a.reg_id=r.id and a.status='UNPAID') as due_total,
+m.diagnosis,m.advice
 from registration r join patient_profile p on r.patient_id=p.id
 join doctor_schedule s on s.id=r.schedule_id join department d on r.dept_id=d.id
 join sys_user u on u.id=r.doctor_id
@@ -75,7 +82,8 @@ where p.user_id=? and r.status<>'CANCELLED' order by r.id desc
         var exams =
                 db.sql(
                                 """
-select s.id,o.reg_id,s.exam_name,d.name as room,s.floor_no,
+select s.id,o.reg_id,s.exam_name,d.name as room,coalesce(s.order_price,case when (select count(*) from exam_schedule_plan h where h.exam_order_id=o.id)=1
+    then o.total_amount end) as price,s.floor_no,
 case when o.status='PENDING_PAY' then o.status else s.status end as status,
 s.report_text,s.finished_at,u.real_name as reporter
 from exam_order o join patient_profile p on o.patient_id=p.id
@@ -89,7 +97,7 @@ where p.user_id=? and o.status<>'CANCELLED' order by o.id,s.step_order
         var rx =
                 db.sql(
                                 """
-select x.id,x.reg_id,x.rx_no,x.status,x.review_note,x.dispensed_at
+select x.id,x.reg_id,x.rx_no,x.pharmacy_type,x.status,x.review_note,x.dispensed_at
 from prescription x join patient_profile p on p.id=x.patient_id
 where p.user_id=? and x.status not in ('AUDIT_BLOCKED','REPLACED','CANCELLED') order by x.id
 """)

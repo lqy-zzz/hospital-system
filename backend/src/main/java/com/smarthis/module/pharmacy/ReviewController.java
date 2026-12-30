@@ -65,8 +65,9 @@ from prescription x join patient_profile p on p.id=x.patient_id
 join registration r on r.id=x.reg_id and r.patient_id=x.patient_id
 join department d on d.id=r.dept_id join sys_user u on u.id=x.doctor_id
 left join medical_record m on m.reg_id=r.id
-where x.status='PENDING_REVIEW' and x.audit_status<>'BLOCK' order by x.id
+where x.status='PENDING_REVIEW' and x.audit_status<>'BLOCK' and x.pharmacy_type=? order by x.id
 """)
+                        .param(PharmacyScope.forActor(db))
                         .query(Context.class)
                         .list();
         return Result.ok(
@@ -103,6 +104,7 @@ where x.status='PENDING_REVIEW' and x.audit_status<>'BLOCK' order by x.id
                 found(
                         prescriptions.selectOne(
                                 new QueryWrapper<Prescription>().eq("id", id).last("for update")));
+        PharmacyScope.requireAccess(PharmacyScope.forActor(db), rx.pharmacyType);
         require(
                 Objects.equals(rx.patientId, reg.patientId)
                         && "PENDING_REVIEW".equals(rx.status)

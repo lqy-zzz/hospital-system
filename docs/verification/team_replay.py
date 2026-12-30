@@ -141,6 +141,10 @@ with sync_playwright() as w:
         print(label, "新账号登录通过")
 
     patient, doctor, cashier, pharmacist, ecg, ct = pages
+    for tech in (ecg, ct):
+        expect(button(tech, "上班打卡")).to_be_enabled()
+        click(tech, "上班打卡")
+        expect(button(tech, "下班打卡")).to_be_enabled()
     menu(admin, "系统管理")
     click(admin, "门诊管理")
     row = admin.get_by_role("row").filter(has_text=clinic)
@@ -163,7 +167,7 @@ with sync_playwright() as w:
     patient.screenshot(path=out / "booked.png", full_page=True)
     pay(patient)
     print("医生审核自动排班、患者挂号和自助缴费通过")
-    menu(pharmacist, "西药房发药")
+    menu(pharmacist, "药房发药")
     pharmacist.get_by_text("新增药品", exact=True).click()
     form = pharmacist.locator("details form")
     drug = {"drugCode": "UI001", "name": "联测样品", "category": "教学", "spec": "模拟包装",
@@ -305,7 +309,7 @@ with sync_playwright() as w:
     expect(pharmacist.locator("main")).to_contain_text("已核对，仅供实训")
     click(pharmacist,"审核通过")
     expect(pharmacist.locator("main")).to_contain_text("药费账单已生成")
-    menu(pharmacist,"西药房发药")
+    menu(pharmacist,"药房发药")
     pay(cashier)
     click(pharmacist, "刷新药房")
     click(pharmacist, "确认发药")

@@ -528,6 +528,7 @@ values (?, ?,2,1,2,1,15.00,'COMPLETED')
             request(pharmacist, review, "{\"approve\":true}", 200);
             request(pharmacist, review, "{\"approve\":true}", 409);
         }
+        staffRooms();
         var order =
                 request(
                         doctor,
@@ -634,6 +635,7 @@ values (?, ?,2,1,2,1,15.00,'COMPLETED')
         var queue = "/scheduling/queue";
         request(patient, queue, null, 403);
         request(admin, mine, null, 403);
+        staffRooms();
         try {
             db.sql(
                             """
@@ -739,6 +741,15 @@ values ('live-first',1,2,'EXAM',80001,50,'PAID','2026-10-01 08:00:00'),
         }
     }
 
+    private void staffRooms() {
+        db.sql("""
+                insert into sys_user(username,password_hash,real_name,role,dept_id,on_duty_status)
+                select concat('fixture-tech-',d.id),'!','测试值班','TECH',d.id,'ON_DUTY'
+                from department d where d.dept_type='EXAM' and not exists (
+                    select 1 from sys_user u where u.username=concat('fixture-tech-',d.id))
+                """).update();
+    }
+
     private String technician(String phone, int dept) throws Exception {
         var secret = java.util.UUID.randomUUID().toString();
         var data =
@@ -798,6 +809,11 @@ values ('live-first',1,2,'EXAM',80001,50,'PAID','2026-10-01 08:00:00'),
             request(doctor, visit + "/call", "{}", 200);
             var header = "{\"regId\":" + reg + ",";
             var items = "\"items\":[{\"drugId\":7,\"qty\":1,\"dosageUsage\":\"示例\"}]}";
+            db.sql("update sys_user set on_duty_status='OFF_DUTY' where username like 'fixture-tech-%'").update();
+            assertThat(request(tech, "/scheduling/tech/duty", null, 200).asBoolean()).isFalse();
+            request(doctor, "/doctor/exam-orders", header + "\"examCodes\":[\"CT_CHEST\"]}", 409);
+            request(tech, "/scheduling/tech/duty", "{\"onDuty\":true}", 200);
+            request(other, "/scheduling/tech/duty", "{\"onDuty\":true}", 200);
             for (String code : List.of("CT_CHEST", "ECG"))
                 request(
                         doctor,
@@ -807,6 +823,13 @@ values ('live-first',1,2,'EXAM',80001,50,'PAID','2026-10-01 08:00:00'),
             request(doctor, "/doctor/prescriptions", header + items, 409);
             assertThat(request(doctor, visit + "/finish", "{}", 200).path("status").asString())
                     .isEqualTo("WAIT_EXAM");
+            var progress = request(patient, journey, null, 200);
+            assertThat(progress.path("visits").get(0).path("paidTotal").decimalValue()).isPositive();
+            var firstExam = progress.path("exams").get(0);
+            assertThat(firstExam.path("price").decimalValue()).isPositive();
+            db.sql("update exam_item set price=price+1 where exam_code='CT_CHEST'").update();
+            assertThat(request(patient, journey, null, 200).path("exams").get(0).path("price"))
+                    .isEqualTo(firstExam.path("price"));
             assertThat(request(tech, queue, null, 200).size()).isZero();
             for (var b : request(patient, "/billing/pending", null, 200))
                 request(patient, "/billing/" + b.path("id").asLong() + "/pay", payment, 200);
@@ -817,6 +840,10 @@ values ('live-first',1,2,'EXAM',80001,50,'PAID','2026-10-01 08:00:00'),
             String report = "{\"text\":\"实训报告已签发\"}";
             request(other, step + "/call", "{}", 403);
             request(tech, step + "/report", report, 409);
+            request(tech, "/scheduling/tech/duty", "{\"onDuty\":false}", 200);
+            request(patient, "/scheduling/my-route", null, 409);
+            request(tech, step + "/call", "{}", 403);
+            request(tech, "/scheduling/tech/duty", "{\"onDuty\":true}", 200);
             request(tech, step + "/call", "{}", 200);
             request(tech, step + "/call", "{}", 409);
             request(tech, step + "/report", "{\"text\":\" \"}", 400);
@@ -844,6 +871,8 @@ values ('live-first',1,2,'EXAM',80001,50,'PAID','2026-10-01 08:00:00'),
                             .path("prescription")
                             .path("id")
                             .asLong();
+            assertThat(request(doctor, "/patients/1/medications", null, 200).toString())
+                    .contains("布洛芬");
             request(doctor, visit + "/finish", "{}", 200);
             assertThat(request(pharm, reviews, null, 200).get(0).path("items").size()).isOne();
             request(login("admin"), "/admin/users/6/delete", "{\"username\":\"patient1\"}", 409);
@@ -870,6 +899,59 @@ values ('live-first',1,2,'EXAM',80001,50,'PAID','2026-10-01 08:00:00'),
             assertThat(request(patient, "/billing/pending", null, 200).size()).isZero();
             request(pharm, reviews + "/" + revised, "{\"approve\":true}", 200);
             assertThat(request(patient, "/billing/pending", null, 200).size()).isOne();
+        } finally {
+            manager.rollback(tx);
+        }
+    }
+
+    @Test
+    void mixedPrescriptionSeparatesPharmacyQueuesAndStock() throws Exception {
+        var manager = context.getBean(org.springframework.transaction.PlatformTransactionManager.class);
+        var tx = manager.getTransaction(new org.springframework.transaction.support.DefaultTransactionDefinition());
+        try {
+            var admin = login("admin");
+            var doctor = login("dr_zhang");
+            var west = login("pharm1");
+            var patient = login("patient1");
+            long clinic = db.sql("select id from department where code='TCM'").query(Long.class).single();
+            long pharmacy = db.sql("select id from department where code='TCM_PHARMACY'").query(Long.class).single();
+            db.sql("update sys_user set dept_id=? where id=2").param(clinic).update();
+            db.sql("update doctor_schedule set dept_id=? where id=1").param(clinic).update();
+            db.sql("""
+                    insert into sys_user(username,password_hash,real_name,role,dept_id)
+                    select 'fixture-tcm-reviewer',password_hash,'测试中药师','PHARMACIST',? from sys_user where id=5
+                    """).param(pharmacy).update();
+            var tcm = login("fixture-tcm-reviewer");
+            long drug = request(tcm, "/pharmacy/drugs", """
+                    {"drugCode":"TCM-FIXTURE","name":"中药测试项","category":"实训","spec":"示例",
+                    "unit":"包","price":5,"maxSingleDose":3,"stockQty":10,"safetyStock":2}
+                    """, 200).path("id").asLong();
+            assertThat(request(west, "/pharmacy/drugs", null, 200).toString()).doesNotContain("TCM-FIXTURE");
+            request(west, "/pharmacy/drugs", "{\"id\":" + drug + ",\"stockQty\":1}", 403);
+            long reg = request(patient, "/registrations", "{\"patientId\":1,\"scheduleId\":1}", 200).path("id").asLong();
+            var payment = "{\"payMethod\":\"MOCK_CASH\"}";
+            long bill = request(patient, "/billing/pending", null, 200).get(0).path("id").asLong();
+            request(patient, "/billing/" + bill + "/pay", payment, 200);
+            request(doctor, "/doctor/registrations/" + reg + "/call", "{}", 200);
+            var issued = request(doctor, "/doctor/prescriptions", """
+                    {"regId":%d,"items":[{"drugId":2,"qty":1,"dosageUsage":"示例"},
+                    {"drugId":%d,"qty":2,"dosageUsage":"示例"}]}
+                    """.formatted(reg, drug), 200).path("prescriptions");
+            assertThat(issued.size()).isEqualTo(2);
+            assertThat(issued.get(0).path("pharmacyType").asString()).isEqualTo("WEST");
+            assertThat(issued.get(1).path("pharmacyType").asString()).isEqualTo("TCM");
+            long westRx = issued.get(0).path("id").asLong(), tcmRx = issued.get(1).path("id").asLong();
+            String reviews = "/pharmacy/reviews";
+            assertThat(request(west, reviews, null, 200).get(0).path("prescription").path("id").asLong()).isEqualTo(westRx);
+            assertThat(request(tcm, reviews, null, 200).get(0).path("prescription").path("id").asLong()).isEqualTo(tcmRx);
+            request(west, reviews + "/" + tcmRx, "{\"approve\":true}", 403);
+            request(admin, "/pharmacy/drugs/" + drug + "/assignment", "{\"pharmacyType\":\"WEST\"}", 409);
+            request(tcm, reviews + "/" + tcmRx, "{\"approve\":true}", 200);
+            bill = request(patient, "/billing/pending", null, 200).get(0).path("id").asLong();
+            request(patient, "/billing/" + bill + "/pay", payment, 200);
+            request(west, "/pharmacy/prescriptions/" + tcmRx + "/dispense", "{}", 409);
+            request(tcm, "/pharmacy/prescriptions/" + tcmRx + "/dispense", "{}", 200);
+            assertThat(db.sql("select stock_qty from drug where id=?").param(drug).query(Integer.class).single()).isEqualTo(8);
         } finally {
             manager.rollback(tx);
         }

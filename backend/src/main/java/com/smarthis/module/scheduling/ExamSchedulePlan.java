@@ -15,6 +15,7 @@ public class ExamSchedulePlan {
     public java.time.LocalDateTime finishedAt;
     public String examCode;
     public String examName;
+    public java.math.BigDecimal orderPrice;
     public Long deptId;
     public Integer floorNo;
     public Integer queueAhead;

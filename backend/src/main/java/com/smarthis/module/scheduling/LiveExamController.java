@@ -79,6 +79,27 @@ s.status,b.paid_at,s.technician_id
                         .list());
     }
 
+    record Duty(@jakarta.validation.constraints.NotNull Boolean onDuty) {}
+
+    @GetMapping("/tech/duty")
+    @PreAuthorize("hasRole('TECH')")
+    public Result<?> duty() {
+        return Result.ok(db.sql("select on_duty_status from sys_user where id=?")
+                .param(Actor.id()).query(String.class).single().equals("ON_DUTY"));
+    }
+
+    @PostMapping("/tech/duty")
+    @PreAuthorize("hasRole('TECH')")
+    @Transactional(rollbackFor = Exception.class)
+    public Result<?> updateDuty(@jakarta.validation.Valid @RequestBody Duty input) {
+        changed(db.sql("""
+                update sys_user set on_duty_status=? where id=? and enabled=1 and role='TECH'
+                and exists(select 1 from department d where d.id=sys_user.dept_id and d.enabled=1
+                and d.dept_type='EXAM')
+                """).params(input.onDuty() ? "ON_DUTY" : "OFF_DUTY", Actor.id()).update());
+        return Result.ok(input.onDuty());
+    }
+
     record Report(
             @jakarta.validation.constraints.NotBlank
                     @jakarta.validation.constraints.Size(max = 2000)
@@ -124,9 +145,10 @@ join exam_schedule_plan s on s.exam_order_id=o.id where s.id=?) for update
                                     """
 select u.id from sys_user u join department d on d.id=u.dept_id
 where u.id=? and u.enabled=1 and d.enabled=1 and d.dept_type='EXAM'
+and (?=0 or u.on_duty_status='ON_DUTY')
 and d.id=(select dept_id from exam_schedule_plan where id=?) for update
 """)
-                            .params(Actor.id(), id)
+                            .params(Actor.id(), text == null ? 1 : 0, id)
                             .query(Long.class)
                             .optional()
                             .isPresent(),
@@ -271,6 +293,10 @@ and not exists(select 1 from exam_order where reg_id=? and status in ('PENDING_P
                         .selectList(new QueryWrapper<Department>().eq("dept_type", "EXAM"))
                         .stream()
                         .collect(Collectors.toMap(r -> r.id, r -> r));
+        var staffed = new HashSet<>(db.sql("""
+                select distinct dept_id from sys_user where role='TECH' and enabled=1
+                and pending_review=0 and on_duty_status='ON_DUTY' and dept_id is not null
+                """).query(Long.class).list());
         var deps = edges.selectList(null);
         var nodes = new LinkedHashMap<String, SchedulingService.Node>();
         var usedRooms = new LinkedHashMap<Long, Department>();
@@ -285,6 +311,8 @@ and not exists(select 1 from exam_order where reg_id=? and status in ('PENDING_P
             if (!mine.contains(s.id)) continue;
             var room = found(rooms.get(s.deptId));
             require(room.enabled, 409, "检查室已暂停服务，请联系窗口核对");
+            require(staffed.contains(room.id), 409,
+                    room.name + "当前无在岗医技人员，请先联系窗口，暂勿前往");
             if (usedRooms.putIfAbsent(room.id, room) == null)
                 room.currentQueueCount = count.get(s.id);
             var source = found(catalog.get(s.examCode));

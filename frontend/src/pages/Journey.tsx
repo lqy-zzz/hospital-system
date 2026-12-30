@@ -8,6 +8,8 @@ type Visit = {
   queueNumber: number
   status: string
   payment: string
+  paidTotal: number
+  dueTotal: number
   diagnosis?: string
   advice?: string
 }
@@ -16,6 +18,7 @@ type Exam = {
   regId: number
   examName: string
   room: string
+  price?: number | null
   floorNo: number
   status: string
   reportText?: string
@@ -26,11 +29,13 @@ type Rx = {
   id: number
   regId: number
   rxNo: string
+  pharmacyType: 'WEST' | 'TCM'
   status: string
   reviewNote?: string
   dispensedAt?: string
 }
 type Journey = { visits: Visit[]; exams: Exam[]; prescriptions: Rx[] }
+const money = (value: number) => '¥' + Number(value).toFixed(2)
 const labels: Record<string, string> = {
   WAITING: '等待医生叫号',
   IN_CONSULT: '医生接诊中',
@@ -78,6 +83,7 @@ function VisitCard({ visit: v, exams, rx }: { visit: Visit; exams: Exam[]; rx: R
         </div>
         <strong className={complete ? 'text-green-700' : 'text-blue-700'}>{next}</strong>
       </div>
+      <p className="hint">已缴合计 {money(v.paidTotal)} · 待缴合计 {money(v.dueTotal)}</p>
       <div className="actions">
         {pay && (
           <button className="solid" onClick={() => go('/billing')}>
@@ -108,7 +114,7 @@ function VisitCard({ visit: v, exams, rx }: { visit: Visit; exams: Exam[]; rx: R
                 <span className="badge blue">{labels[e.status]}</span>
               </div>
               <p className="hint">
-                {e.room} · {e.floorNo} 楼
+                {e.room} · {e.floorNo} 楼 · {e.price == null ? '历史单项价格未留存' : money(e.price)}
               </p>
               {e.reportText && (
                 <div className="bg-gray-50 p-3 mt-2 border-l-2 border-teal-700">
@@ -128,7 +134,7 @@ function VisitCard({ visit: v, exams, rx }: { visit: Visit; exams: Exam[]; rx: R
           {rx.map((x) => (
             <div key={x.id}>
               <div className="linehead flex-wrap">
-                <span className="break-all">{x.rxNo}</span>
+                <span className="break-all">{x.rxNo} · {x.pharmacyType === 'TCM' ? '中药房' : '西药房'}</span>
                 <b>
                   {labels[x.status]}　{stamp(x.dispensedAt)}
                 </b>

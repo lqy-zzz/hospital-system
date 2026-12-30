@@ -12,6 +12,7 @@ type Ticket = {
 }
 export default function Tech({ user }: { user: User }) {
   const { data, busy, submit, header } = useFlow<Ticket[]>('/scheduling/tech/queue')
+  const duty = useFlow<boolean>('/scheduling/tech/duty')
   const [drafts, edit] = useState<Record<number, string>>({})
   return (
     <>
@@ -20,6 +21,14 @@ export default function Tech({ user }: { user: User }) {
         '本科室已缴费项目按缴费时间排列。核对患者和项目后叫号，完成检查后发布报告。',
       )}
       <section className="panel space-y-4">
+        <div className="actions">
+          <strong>{duty.data === true ? '已上班' : duty.data === false ? '已下班' : '正在查询在岗状态'}</strong>
+          <button className="outline-btn" disabled={duty.busy || duty.data === undefined}
+            onClick={() => duty.submit('/scheduling/tech/duty', { onDuty: !duty.data }, '')}>
+            {duty.data ? '下班打卡' : '上班打卡'}
+          </button>
+          {duty.error && <p role="alert">{duty.error}</p>}
+        </div>
         <h2>检查队列　{data?.length ?? 0} 项</h2>
         {data?.length === 0 && <p className="hint">本科室暂无待检查项目</p>}
         {data?.map((t) => {
@@ -39,7 +48,7 @@ export default function Tech({ user }: { user: User }) {
                 </div>
                 {t.status === 'PENDING' ? (
                   <button
-                    disabled={busy}
+                    disabled={busy || duty.data !== true}
                     className="solid"
                     onClick={() => submit(path + '/call', {}, '已叫号，请核对患者后检查')}
                   >

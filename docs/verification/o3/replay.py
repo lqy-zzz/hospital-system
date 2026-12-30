@@ -155,7 +155,7 @@ with sync_playwright() as w:
         wait('565.80')
         snap('billing')
         login('药师')
-        click('西药房发药')
+        click('药房发药')
         wait('待发处方复核')
         snap('pharmacy')
         with p.expect_response(lambda r: r.url.endswith('/dispense') and r.ok):

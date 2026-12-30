@@ -15,6 +15,7 @@ public class Drug {
     public String drugCode;
     public String name;
     public String category;
+    public String pharmacyType;
     public String spec;
     public String unit;
     public BigDecimal price;

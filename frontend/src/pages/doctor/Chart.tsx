@@ -38,7 +38,7 @@ type Bill = {
   status: string
   createdAt: string
 }
-type DrugLine = { prescriptionId: number; drugName: string; qty: number; dosageUsage: string }
+type DrugLine = { id: number; prescriptionId: number; drugName: string; qty: number; dosageUsage: string }
 type Snapshot = {
   profile: ProfileDetail
   history: HistoryData
@@ -492,8 +492,8 @@ export default function Chart({
                 <small>· 开方于 {time(r.createdAt)}</small>
                 {drugs
                   .filter((d) => d.prescriptionId === r.id)
-                  .map((d, i) => (
-                    <p key={i}>
+                  .map((d) => (
+                    <p key={d.id}>
                       {d.drugName} × {d.qty}　{d.dosageUsage}
                     </p>
                   ))}

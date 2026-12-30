@@ -26,7 +26,12 @@ public interface PharmacyService {
             @PositiveOrZero BigDecimal price,
             @Positive Integer maxSingleDose,
             @Positive int stockQty,
-            @PositiveOrZero Integer safetyStock) {}
+            @PositiveOrZero Integer safetyStock,
+            @Pattern(regexp = "WEST|TCM") String pharmacyType) {}
+
+    record Assignment(@NotNull @Pattern(regexp = "WEST|TCM") String pharmacyType) {}
+
+    Drug assign(long id, Assignment input);
 
     void deduct(long id, int qty);
 

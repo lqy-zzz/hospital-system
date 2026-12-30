@@ -83,7 +83,7 @@ const menu = [
   },
   {
     path: '/pharmacy',
-    name: '西药房发药',
+    name: '药房发药',
     icon: Pill,
     page: Pharmacy,
     roles: ['ADMIN', 'PHARMACIST'],

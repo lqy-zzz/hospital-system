@@ -337,6 +337,7 @@ where id=? and role<>'ADMIN' and pending_review=0
         user.role = role;
         user.phone = input.phone();
         user.deptId = "PATIENT".equals(role) ? null : input.deptId();
+        if ("TECH".equals(role)) user.onDutyStatus = "OFF_DUTY";
         user.passwordHash = passwords.encode(input.password());
         users.insert(user);
         return users.selectById(user.id);

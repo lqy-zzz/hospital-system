@@ -122,7 +122,7 @@ export function Orders({
           }),
         )
       else if (kind === 'rx' && regId) {
-        const result = await post<{ audit: Audit; prescription: { rxNo: string } }>(
+        const result = await post<{ audit: Audit; prescriptions: { rxNo: string; pharmacyType: 'WEST' | 'TCM' }[] }>(
           '/doctor/prescriptions',
           { regId, items: lines, replacesId },
         )
@@ -130,7 +130,8 @@ export function Orders({
         replace(undefined)
         returned.refresh()
         report(result.audit)
-        show('处方已开具，待药师审方　' + result.prescription.rxNo)
+        show('处方已开具，待药师审方　' + result.prescriptions.map((rx) =>
+          (rx.pharmacyType === 'TCM' ? '中药房 ' : '西药房 ') + rx.rxNo).join('、'))
         refresh()
       } else if (kind === 'exam' && regId) {
         const order = await post<{
@@ -217,7 +218,7 @@ export function Orders({
             </div>
           ))}
         {!preview && returned.error && <p role="alert">{returned.error}</p>}
-        <h3>{preview ? '处方预检' : '西药处方'}</h3>
+        <h3>{preview ? '处方预检' : '药品处方'}</h3>
         {loaded && !drugs.length && <p className="hint">暂无药品，请联系药房维护药品目录。</p>}
         {preview && demo && (
           <>
@@ -272,7 +273,7 @@ export function Orders({
                 </button>
               </div>
               <small>
-                {drug?.spec}　库存 {drug?.stockQty}　单价 ¥{drug?.price.toFixed(2)}
+                {drug?.spec}　{drug?.pharmacyType === 'TCM' ? '中药房' : '西药房'}　库存 {drug?.stockQty}　单价 ¥{drug?.price.toFixed(2)}
               </small>
               {!preview && (
                 <input

@@ -94,7 +94,7 @@ order by b.id desc
                         .list());
     }
 
-    public record Line(long prescriptionId, String drugName, int qty, String dosageUsage) {}
+    public record Line(long id, long prescriptionId, String drugName, int qty, String dosageUsage) {}
 
     @GetMapping("/patients/{id}/medications")
     @PreAuthorize("hasAnyRole('ADMIN','DOCTOR','PATIENT')")
@@ -103,8 +103,8 @@ order by b.id desc
         return Result.ok(
                 db.sql(
                                 """
-select i.prescription_id,i.drug_name,i.qty,i.dosage_usage from prescription_item i
-join prescription p on p.id=i.prescription_id where p.patient_id=? and p.status in ('PENDING_PAY','PAID','DISPENSED')
+select i.id,i.prescription_id,i.drug_name,i.qty,i.dosage_usage from prescription_item i
+join prescription p on p.id=i.prescription_id where p.patient_id=? and p.status in ('PENDING_REVIEW','RETURNED','PENDING_PAY','PAID','DISPENSED','REPLACED')
 order by p.id desc,i.id
 """)
                         .param(id)
