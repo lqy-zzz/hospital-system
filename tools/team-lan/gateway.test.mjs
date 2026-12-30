@@ -53,7 +53,9 @@ test('uninvited or off-subnet requests cannot access the upstream', async (t) =>
 
 test('quick-create deep link opens the invitation page without exposing other routes', async (t) => {
   const { origin, requests } = await setup(t)
-  assert.equal((await fetch(origin + '/patients/new')).status, 200)
+  for (const path of ['/tech', '/journey', '/patients/new']) {
+    assert.equal((await fetch(origin + path)).status, 200)
+  }
   assert.equal((await fetch(origin + '/patients/new/extra')).status, 404)
   assert.equal((await fetch(origin + '/admin')).status, 404)
   assert.equal(requests.length, 0)

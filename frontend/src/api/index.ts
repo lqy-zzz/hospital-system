@@ -1,6 +1,6 @@
 import axios from 'axios'
 
-export type Role = 'ADMIN' | 'DOCTOR' | 'CASHIER' | 'PHARMACIST' | 'PATIENT'
+export type Role = 'TECH' | 'ADMIN' | 'DOCTOR' | 'CASHIER' | 'PHARMACIST' | 'PATIENT'
 export type DutyStatus = 'ON_DUTY' | 'PAUSED' | 'OFF_DUTY'
 export type User = {
   id: number
@@ -34,7 +34,7 @@ export type DoctorQueueItem = {
   doctorId: number
   queueNumber: number
   regFee: number
-  status: 'WAITING'
+  status: 'WAITING' | 'RETURN_WAIT'
   triagePriority: 'NORMAL' | 'URGENT' | 'PRIORITY'
   checkedInAt: string
 }
@@ -211,6 +211,8 @@ export type Plan = {
 }
 // 查询已存路线只返回落库的步骤，不包含试算专有的 prepMinutes。
 export type SavedStep = Omit<Step, 'prepMinutes'> & {
+  reportText?: string
+  finishedAt?: string
   id: number
   examOrderId: number
   status: string

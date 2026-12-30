@@ -10,16 +10,7 @@ import {
   Trash2,
   UserRound,
 } from 'lucide-react'
-import {
-  ApiError,
-  get,
-  post,
-  type Audit,
-  type Drug,
-  type Item,
-  type Patient,
-  type User,
-} from '../../api'
+import { ApiError, get, post, type Audit, type Drug, type Item, type Patient } from '../../api'
 
 // 场景中的数字仅与演示种子对应。团队库的同号档案、药品含义不同。
 export async function hasDemoCases() {
@@ -55,7 +46,7 @@ const rules: Record<string, string> = {
   DUPLICATE: '重复用药',
   OVERDOSE: '超量用药',
 }
-export default function AuditPage({ user }: { user: User }) {
+export default function AuditPage() {
   const [drugs, setDrugs] = useState<Drug[]>([])
   const [patients, setPatients] = useState<Patient[]>([])
   const [demo, setDemo] = useState(false)
@@ -65,13 +56,8 @@ export default function AuditPage({ user }: { user: User }) {
   const [result, show] = useState<Audit>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const pharmacist = user.role === 'PHARMACIST'
   useEffect(() => {
-    Promise.all([
-      get<Drug[]>('/pharmacy/drugs'),
-      pharmacist ? Promise.resolve([]) : get<Patient[]>('/patients'),
-      hasDemoCases(),
-    ])
+    Promise.all([get<Drug[]>('/pharmacy/drugs'), get<Patient[]>('/patients'), hasDemoCases()])
       .then(([list, profiles, enabled]) => {
         setDrugs(list)
         setPatients(profiles)
@@ -80,9 +66,9 @@ export default function AuditPage({ user }: { user: User }) {
       })
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false))
-  }, [pharmacist])
+  }, [])
   useEffect(() => {
-    if (pharmacist || busy || loading) return
+    if (busy || loading) return
     let latest = 0
     async function refreshPatients() {
       const request = ++latest
@@ -103,7 +89,7 @@ export default function AuditPage({ user }: { user: User }) {
       latest++
       window.removeEventListener('focus', refreshPatients)
     }
-  }, [id, pharmacist, busy, loading])
+  }, [id, busy, loading])
   function edit(patientId: number, lines: Item[]) {
     select(patientId)
     setItems(lines)
@@ -127,7 +113,7 @@ export default function AuditPage({ user }: { user: User }) {
     }
   }
   const patient = patients.find((p) => p.id === id)
-  const validPatient = pharmacist ? Number.isSafeInteger(id) && id > 0 : !!patient
+  const validPatient = !!patient
   const validLines =
     items.length > 0 &&
     items.every(
@@ -168,37 +154,24 @@ export default function AuditPage({ user }: { user: User }) {
               <UserRound />
               患者信息
             </h2>
-            {pharmacist ? (
-              <label className="block mt-4">
-                患者档案编号
-                <input
-                  type="number"
-                  className="control ml-3"
-                  min="1"
-                  value={id || ''}
-                  onChange={(e) => edit(Number(e.target.value), items)}
-                />
-              </label>
-            ) : (
-              <select
-                className="control mt-4 w-full"
-                aria-label="选择患者"
-                value={id}
-                onChange={(e) => edit(Number(e.target.value), items)}
-              >
-                {!patient && (
-                  <option value={id} disabled>
-                    请选择患者
-                  </option>
-                )}
-                {patients.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}　{p.patientNo}
-                  </option>
-                ))}
-              </select>
-            )}
-            {!loading && !error && !pharmacist && !patients.length && (
+            <select
+              className="control mt-4 w-full"
+              aria-label="选择患者"
+              value={id}
+              onChange={(e) => edit(Number(e.target.value), items)}
+            >
+              {!patient && (
+                <option value={id} disabled>
+                  请选择患者
+                </option>
+              )}
+              {patients.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}　{p.patientNo}
+                </option>
+              ))}
+            </select>
+            {!loading && !error && !patients.length && (
               <p className="hint mt-3">暂无患者，请先在患者名录建档或由患者注册。</p>
             )}
             {patient && (

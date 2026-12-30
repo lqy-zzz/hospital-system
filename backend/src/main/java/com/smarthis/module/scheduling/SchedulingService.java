@@ -121,6 +121,12 @@ public class SchedulingService {
                     403,
                     "仅限本人");
         }
+        require(
+                Actor.is("ADMIN")
+                        || Actor.is("PATIENT")
+                        || (Actor.is("DOCTOR") && Objects.equals(order.doctorId, Actor.id())),
+                403,
+                "仅限本人和开单医生查看");
         return plans.selectList(
                 new QueryWrapper<ExamSchedulePlan>()
                         .eq("exam_order_id", orderId)

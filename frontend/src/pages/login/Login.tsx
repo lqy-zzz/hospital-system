@@ -188,6 +188,7 @@ export default function Login({ onLogin }: { onLogin: (user: User) => void }) {
                     }}
                   >
                     <option value="PATIENT">患者</option>
+                    <option value="TECH">医技人员</option>
                     {accounts.slice(1, 4).map(([id, name, , key]) => (
                       <option key={id} value={key}>
                         {name}

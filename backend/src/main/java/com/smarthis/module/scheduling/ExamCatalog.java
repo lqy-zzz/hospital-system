@@ -29,6 +29,13 @@ public final class ExamCatalog {
         column(db, "exam_item", "category", "varchar(32) not null default '其他检查'");
         column(db, "exam_schedule_plan", "input_order", "int");
         column(db, "exam_schedule_plan", "finished_at", "datetime");
+        column(db, "exam_schedule_plan", "technician_id", "bigint");
+        column(db, "exam_schedule_plan", "called_at", "datetime");
+        column(db, "exam_schedule_plan", "report_text", "varchar(2000)");
+        column(db, "prescription", "reviewed_by", "bigint");
+        column(db, "prescription", "reviewed_at", "datetime");
+        column(db, "prescription", "review_note", "varchar(500)");
+        column(db, "prescription", "replaces_id", "bigint");
         var rows =
                 """
 血液检验 LAB_FAST BLOOD_FAST 血常规 肝功能检查 肾功能检查 空腹血糖 血脂检查 糖化血红蛋白 电解质检查 凝血功能检查 甲状腺功能检查

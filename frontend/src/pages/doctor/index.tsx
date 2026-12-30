@@ -338,6 +338,7 @@ export default function Queue({
                         <button className="textlink" onClick={() => chart(r.patientId)}>
                           {r.patientName}
                         </button>
+                        {r.status === 'RETURN_WAIT' && <span className="badge blue">复诊</span>}
                       </td>
                       <td>
                         <span className={'badge ' + r.triagePriority}>

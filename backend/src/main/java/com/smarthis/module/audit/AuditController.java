@@ -21,7 +21,7 @@ public class AuditController {
     }
 
     @PostMapping("/prescription")
-    @PreAuthorize("hasAnyRole('DOCTOR','PHARMACIST','ADMIN')")
+    @PreAuthorize("hasAnyRole('DOCTOR','ADMIN')")
     public Result<?> check(@Valid @RequestBody AuditService.Request request) {
         if (Actor.is("DOCTOR")) patients.detail(request.patientId());
         return Result.ok(audit.check(request.patientId(), request.items()));

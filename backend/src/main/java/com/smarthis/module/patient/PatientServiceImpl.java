@@ -81,7 +81,7 @@ public class PatientServiceImpl implements PatientService {
 select distinct r.patient_id, s.time_slot from registration r
 join doctor_schedule s on s.id=r.schedule_id
 where r.patient_id in (:ids) and s.work_date=current_date
-and r.status in ('WAITING','IN_CONSULT') order by r.patient_id, s.time_slot
+and r.status in ('WAITING','IN_CONSULT','WAIT_EXAM','RETURN_WAIT') order by r.patient_id, s.time_slot
 """)
                     .param("ids", ids)
                     .query(
@@ -114,7 +114,7 @@ select distinct r.patient_id from registration r
 join doctor_schedule s on s.id=r.schedule_id and s.doctor_id=r.doctor_id and s.dept_id=r.dept_id
 join sys_user u on u.id=r.doctor_id and u.enabled=1 and u.role='DOCTOR'
 where r.doctor_id=:doctor and (r.status='COMPLETED' or
-    (u.dept_id=r.dept_id and (r.status='IN_CONSULT' or
+    (u.dept_id=r.dept_id and (r.status in ('IN_CONSULT','WAIT_EXAM','RETURN_WAIT') or
     (r.status='WAITING' and s.work_date=current_date))))
 """;
 

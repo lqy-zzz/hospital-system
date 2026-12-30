@@ -13,7 +13,7 @@ const mime = {
   woff2: 'font/woff2',
 }
 const appPage =
-  /^\/(?:queue|registration|patients(?:\/new|\/\d+\/chart)?|scheduling|audit|billing|pharmacy|analytics)?$/
+  /^\/(?:tech|journey|queue|registration|patients(?:\/new|\/\d+\/chart)?|scheduling|audit|billing|pharmacy|analytics)?$/
 const modules =
   /^(?:departments|schedules|registrations|patients|doctor|pharmacy|billing|scheduling|analytics|audit|ai)(?:\/[a-zA-Z0-9_-]+)*$/
 const accountRoutes = new Set([
@@ -90,13 +90,13 @@ async function relay(req, res, route, search, upstream, devices) {
   if (
     route === 'auth/login' &&
     response.ok &&
-    !['DOCTOR', 'PATIENT', 'CASHIER', 'PHARMACIST'].includes(result.data?.user?.role)
+    !['DOCTOR', 'PATIENT', 'CASHIER', 'PHARMACIST','TECH'].includes(result.data?.user?.role)
   )
     return reject(res, 403, '管理员仅可在主机登录')
   if (response.ok && result.code === 200 && ['auth/login','auth/signup'].includes(route)) {
     const account = route === 'auth/login' ? result.data?.user : result.data
     if (account?.id && /^1[3-9][0-9]{9}$/.test(account.phone) &&
-        ['DOCTOR','CASHIER','PHARMACIST','PATIENT'].includes(account.role)) {
+        ['DOCTOR','CASHIER','PHARMACIST','TECH','PATIENT'].includes(account.role)) {
       for (const [key,value] of devices)
         if (value.expires <= Date.now()) devices.delete(key)
       if (proof) devices.delete(proof)

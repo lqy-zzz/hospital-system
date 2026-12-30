@@ -67,7 +67,7 @@ public class RegistrationServiceImpl implements RegistrationService {
                 db.sql(
                                 """
 select r.id from registration r join doctor_schedule s on s.id=r.schedule_id
-where r.patient_id=? and r.status in ('WAITING','IN_CONSULT')
+where r.patient_id=? and r.status in ('WAITING','IN_CONSULT','WAIT_EXAM','RETURN_WAIT')
 and s.work_date=? and s.time_slot=? limit 1
 """)
                         .params(patientId, slot.workDate, slot.timeSlot)

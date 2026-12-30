@@ -54,7 +54,7 @@ type Reg = {
   doctorId: number
   queueNumber: number
   regFee: number
-  status: 'WAITING' | 'IN_CONSULT' | 'COMPLETED' | 'CANCELLED'
+  status: 'RETURN_WAIT' | 'WAIT_EXAM' | 'WAITING' | 'IN_CONSULT' | 'COMPLETED' | 'CANCELLED'
   checkedInAt: string | null
   createdAt: string
   workDate?: string | null
@@ -111,6 +111,8 @@ const slotNames: Record<Slot['timeSlot'], string> = {
   NIGHT: '夜诊',
 }
 const regStatus: Record<Reg['status'], string> = {
+  RETURN_WAIT: '待复诊',
+  WAIT_EXAM: '待检查',
   WAITING: '待诊',
   IN_CONSULT: '接诊中',
   COMPLETED: '已完诊',
@@ -135,8 +137,15 @@ const dutyLabels = { ON_DUTY: '在岗接诊', PAUSED: '暂停接诊', OFF_DUTY: 
 const duplicateMessage = '该患者在本日此时段已有有效挂号，请先完成就诊或退号'
 
 function PayNow() {
-  return <button type="button" className="solid mt-2 max-w-full whitespace-normal"
-    onClick={() => go('/billing')}>去缴费（缴费后进入医生队列）→</button>
+  return (
+    <button
+      type="button"
+      className="solid mt-2 max-w-full whitespace-normal"
+      onClick={() => go('/billing')}
+    >
+      去缴费（缴费后进入医生队列）→
+    </button>
+  )
 }
 
 export default function RegistrationPage({ user, clinic = 0 }: { user: User; clinic?: number }) {
@@ -262,7 +271,7 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
       const list = await get<Patient[]>(`/patients${q ? `?keyword=${encodeURIComponent(q)}` : ''}`)
       if (request === patientRequest.current) {
         setPatients(list)
-        if (cashier) setPatient(prev => list.find(p => p.id === prev?.id))
+        if (cashier) setPatient((prev) => list.find((p) => p.id === prev?.id))
       }
     } catch (e) {
       if (request === patientRequest.current) throw e
@@ -473,11 +482,18 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
   }
 
   const records = isPatient ? mine : issued.filter((reg) => reg.patientId === patient?.id)
-  function hasConflict(slot:Slot) {
+  function hasConflict(slot: Slot) {
     if (cashier && slot.workDate === initialDate)
       return patient?.activeSlotsToday?.includes(slot.timeSlot) ?? false
-    return records.some(r => (r.status==='WAITING' || r.status==='IN_CONSULT') &&
-      r.workDate === slot.workDate && r.timeSlot === slot.timeSlot)
+    return records.some(
+      (r) =>
+        (r.status === 'WAITING' ||
+          r.status === 'IN_CONSULT' ||
+          r.status === 'WAIT_EXAM' ||
+          r.status === 'RETURN_WAIT') &&
+        r.workDate === slot.workDate &&
+        r.timeSlot === slot.timeSlot,
+    )
   }
   const selectedSlot = receipt?.slot
   const receiptDept = receipt ? deptById.get(receipt.reg.deptId) : undefined
@@ -589,7 +605,9 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
             ) : (
               <div className="mt-4">
                 <p className="hint mb-3">
-                  {cashier ? '请按姓名、就诊卡号或手机号精确检索，核对后选择患者。' : '请检索并选定患者档案。'}
+                  {cashier
+                    ? '请按姓名、就诊卡号或手机号精确检索，核对后选择患者。'
+                    : '请检索并选定患者档案。'}
                 </p>
                 <div className="flex gap-2">
                   <input
@@ -630,7 +648,9 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                   </div>
                 )}
                 <div className="mt-3 grid gap-2 max-h-60 overflow-auto pr-1">
-                  {patients.length === 0 && (!cashier || keyword.trim()) && <p className="hint">未检索到匹配的患者档案。</p>}
+                  {patients.length === 0 && (!cashier || keyword.trim()) && (
+                    <p className="hint">未检索到匹配的患者档案。</p>
+                  )}
                   {patients.map((p) => {
                     const chosen = patient?.id === p.id
                     return (
@@ -655,8 +675,18 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                             </span>
                           )}
                         </div>
-                        {cashier && <div className="hint mt-1">{p.phone}　{p.activeSlotsToday?.length ?
-                          '今日已有有效挂号（' + p.activeSlotsToday.map(s=>slotNames[s as Slot['timeSlot']]).join('、') + '），请勿重复代挂' : '今日暂无有效挂号'}</div>}
+                        {cashier && (
+                          <div className="hint mt-1">
+                            {p.phone}　
+                            {p.activeSlotsToday?.length
+                              ? '今日已有有效挂号（' +
+                                p.activeSlotsToday
+                                  .map((s) => slotNames[s as Slot['timeSlot']])
+                                  .join('、') +
+                                '），请勿重复代挂'
+                              : '今日暂无有效挂号'}
+                          </div>
+                        )}
                         {p.allergyTags && (
                           <div className="text-xs text-amber-700 mt-1">过敏：{p.allergyTags}</div>
                         )}
@@ -703,9 +733,18 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                 <div className="caution flex gap-2">
                   <WalletCards size={18} className="shrink-0 mt-0.5" />
                   <div>
-                    {!isPatient ? '请前往「收费结算」缴纳挂号费，缴费后进入医生队列。' :
-                      !unpaidRegs ? '请到「我的缴费」核对账单状态。' :
-                        unpaidRegs.has(receipt.reg.id) ? <><p>挂号费待缴</p><PayNow /></> : '当前没有待缴挂号费。'}
+                    {!isPatient ? (
+                      '请前往「收费结算」缴纳挂号费，缴费后进入医生队列。'
+                    ) : !unpaidRegs ? (
+                      '请到「我的缴费」核对账单状态。'
+                    ) : unpaidRegs.has(receipt.reg.id) ? (
+                      <>
+                        <p>挂号费待缴</p>
+                        <PayNow />
+                      </>
+                    ) : (
+                      '当前没有待缴挂号费。'
+                    )}
                   </div>
                 </div>
               </div>
@@ -796,7 +835,23 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                         <span className="text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-600">
                           {doctorName(slot.doctorId)}
                         </span>
-                        <span className="badge" style={{color:slot.doctorOnDutyStatus==='ON_DUTY'?'#126534':slot.doctorOnDutyStatus==='PAUSED'?'#934500':'#525252',background:slot.doctorOnDutyStatus==='ON_DUTY'?'#defbe6':slot.doctorOnDutyStatus==='PAUSED'?'#fff2d9':'#e0e0e0'}}>
+                        <span
+                          className="badge"
+                          style={{
+                            color:
+                              slot.doctorOnDutyStatus === 'ON_DUTY'
+                                ? '#126534'
+                                : slot.doctorOnDutyStatus === 'PAUSED'
+                                  ? '#934500'
+                                  : '#525252',
+                            background:
+                              slot.doctorOnDutyStatus === 'ON_DUTY'
+                                ? '#defbe6'
+                                : slot.doctorOnDutyStatus === 'PAUSED'
+                                  ? '#fff2d9'
+                                  : '#e0e0e0',
+                          }}
+                        >
                           {dutyLabels[slot.doctorOnDutyStatus] ?? '未打卡'}
                         </span>
                         {full && (
@@ -844,9 +899,11 @@ export default function RegistrationPage({ user, clinic = 0 }: { user: User; cli
                         className="primary"
                         disabled={loading || busy || full || !patient || duplicate}
                         aria-label={
-                          duplicate ? '同时段已挂号' : full
-                            ? `无余号：${dept?.name ?? ''} ${slotNames[slot.timeSlot]}`
-                            : '立即挂号'
+                          duplicate
+                            ? '同时段已挂号'
+                            : full
+                              ? `无余号：${dept?.name ?? ''} ${slotNames[slot.timeSlot]}`
+                              : '立即挂号'
                         }
                         title={
                           !patient ? (isPatient ? '未绑定本人档案' : '请先选定代挂患者') : undefined

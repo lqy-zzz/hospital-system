@@ -7,7 +7,7 @@ from playwright.sync_api import expect, sync_playwright
 
 ROUTE_CHART = '[aria-label="传统顺序 157 分钟，智能调度 117 分钟"] svg'
 MENUS = {
-    "患者": {"检查调度", "我的档案", "挂号与排班", "我的缴费"},
+    "患者": {"我的就诊","检查调度", "我的档案", "挂号与排班", "我的缴费"},
     "医生": {"检查调度", "处方审方", "患者名录", "门诊服务队列", "运营指挥台"},
     "收费员": {"检查调度", "患者名录", "挂号与排班", "收费结算"},
     "药师": {"检查调度", "处方审方", "西药房发药"},
@@ -97,6 +97,12 @@ def exercise(page, title, role):
         with page.expect_response("**/scheduling/optimize"):
             button(main, "重新计算").click()
         expect(page.locator(ROUTE_CHART)).to_be_visible()
+    elif title == "我的就诊":
+        expect(main).to_contain_text("每 10 秒自动更新")
+        button(main,"刷新").click()
+    elif title == "处方审方" and role == "药师":
+        expect(main).to_contain_text("待审处方")
+        expect(main).not_to_contain_text("患者档案编号")
     elif title == "处方审方":
         for case, result in [("配伍禁忌", "BLOCK"), ("重复用药", "WARN"), ("超量预警", "WARN"),
                              ("正常放行", "PASS"), ("过敏阻断", "BLOCK")]:

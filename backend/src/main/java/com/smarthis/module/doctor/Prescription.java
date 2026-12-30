@@ -19,6 +19,10 @@ public class Prescription {
     public BigDecimal totalAmount;
     public String auditStatus;
     public String auditSummary;
+    public Long reviewedBy;
+    public java.time.LocalDateTime reviewedAt;
+    public String reviewNote;
+    public Long replacesId;
     public String status;
     public Long dispensedBy;
     public LocalDateTime dispensedAt;

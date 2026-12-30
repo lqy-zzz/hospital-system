@@ -58,6 +58,11 @@ const tools = [
 ] as const
 const states: Record<string, string> = {
   WAITING: '候诊',
+  WAIT_EXAM: '待检查',
+  RETURN_WAIT: '待复诊',
+  RETURNED: '药师退回',
+  REPLACED: '已重开',
+  PENDING_REVIEW: '待药师审方',
   IN_CONSULT: '在诊中',
   COMPLETED: '已完诊',
   CANCELLED: '已取消',
@@ -96,6 +101,11 @@ function RouteList({ id }: { id: number }) {
           <b>{s.stepOrder}</b>
           <span>
             {s.floorNo} 楼 · {s.examName}
+            {s.reportText && (
+              <span className="block whitespace-pre-wrap break-all">
+                报告 · {time(s.finishedAt!)}　{s.reportText}
+              </span>
+            )}
           </span>
           <small>
             步行 {s.walkMinutes} 分　等待 {s.waitMinutes} 分　检查 {s.serviceMinutes} 分
@@ -224,7 +234,18 @@ export default function Chart({
     activate(i)
   }
   async function transition(regId: number, action: 'call' | 'finish') {
-    if (action === 'finish' && !window.confirm('确认结束本次接诊？未保存的草稿将被清除。')) return
+    if (action === 'finish') {
+      const open = snapshot?.history.exams.some(
+        (e) => e.regId === regId && ['PENDING_PAY', 'SCHEDULED'].includes(e.status),
+      )
+      if (
+        !window.confirm(
+          (open ? '确认转入检查？报告齐全后，患者会自动回到您的复诊队列。' : '确认结束本次接诊？') +
+            '未保存的草稿将被清除。',
+        )
+      )
+        return
+    }
     lock(true)
     const n = ++seq.current
     try {
@@ -269,7 +290,9 @@ export default function Chart({
   const rx = [...h.prescriptions]
     .reverse()
     .filter((r) => !['CANCELLED', 'AUDIT_BLOCKED'].includes(r.status))
-  const exams = [...h.exams].reverse().filter((r) => r.status !== 'CANCELLED')
+  const exams = [...h.exams]
+    .reverse()
+    .filter((r) => r.status !== 'CANCELLED' && (!doctor || r.doctorId === user.id))
   function card(i: number, title: string, body: ReactNode[], action?: number) {
     if (section && section !== i) return null
     const [label, Icon] = sections[i]
@@ -400,7 +423,9 @@ export default function Chart({
                 onClick={() => transition(current.id, 'finish')}
               >
                 <CheckCircle2 size={16} />
-                完成接诊
+                {exams.some((e) => e.regId === current.id && e.status !== 'DONE')
+                  ? '转入检查'
+                  : '完成接诊'}
               </button>
             </div>
           ) : waiting ? (
@@ -481,11 +506,15 @@ export default function Chart({
             '检查与导诊路线',
             exams.map((e) => (
               <div key={e.id} className="rowline">
-                <span className="badge blue">{states[e.status]}</span> 开单时预计 · 传统 {e.naiveMinutes} 分钟 ·
-                推荐 {e.optimizedMinutes} 分钟 · 节省 {e.savedMinutes} 分钟
+                <span className="badge blue">{states[e.status]}</span> 开单时预计 · 传统{' '}
+                {e.naiveMinutes} 分钟 · 推荐 {e.optimizedMinutes} 分钟 · 节省 {e.savedMinutes} 分钟
                 {user.role === 'PATIENT' && e.status !== 'DONE' ? (
-                  <button className="textlink" onClick={() => go('/scheduling')}>查看我的实时路线</button>
-                ) : <RouteList id={e.id} />}
+                  <button className="textlink" onClick={() => go('/scheduling')}>
+                    查看我的实时路线
+                  </button>
+                ) : (
+                  <RouteList id={e.id} />
+                )}
               </div>
             )),
           )}
@@ -612,7 +641,13 @@ export default function Chart({
                   </div>
                 </div>
                 {i === 0 ? (
-                  <Orders key={p.allergyTags} {...ctx} />
+                  <Orders
+                    key={p.allergyTags}
+                    {...ctx}
+                    waitingForReports={exams.some(
+                      (e) => e.regId === current?.id && e.status !== 'DONE',
+                    )}
+                  />
                 ) : i === 1 ? (
                   <Note {...ctx} />
                 ) : i === 2 ? (

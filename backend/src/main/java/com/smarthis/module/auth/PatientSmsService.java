@@ -59,7 +59,7 @@ public class PatientSmsService {
         return db.sql(
                         """
 select u.id, u.username, u.credential_version from sys_user u
-where u.phone=? and u.role in ('PATIENT','DOCTOR','CASHIER','PHARMACIST') and u.enabled=1 and u.pending_review=0
+where u.phone=? and u.role in ('PATIENT','DOCTOR','CASHIER','PHARMACIST','TECH') and u.enabled=1 and u.pending_review=0
 and not exists (select 1 from sys_user other_user where other_user.phone=u.phone and other_user.id<>u.id)
 """)
                 .param(phone)
@@ -170,7 +170,7 @@ and not exists (select 1 from sys_user other_user where other_user.phone=u.phone
                                 """
 update sys_user set password_hash=?, credential_version=credential_version+1,
     reset_code_hash=null, reset_expires_at=null
-where id=? and phone=? and role in ('PATIENT','DOCTOR','CASHIER','PHARMACIST') and enabled=1 and pending_review=0
+where id=? and phone=? and role in ('PATIENT','DOCTOR','CASHIER','PHARMACIST','TECH') and enabled=1 and pending_review=0
     and credential_version=?
 """)
                         .param(passwords.encode(password))

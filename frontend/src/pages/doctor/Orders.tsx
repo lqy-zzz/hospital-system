@@ -12,6 +12,7 @@ import {
   type Item,
 } from '../../api'
 import { cases, hasDemoCases } from '../audit'
+import { useFlow } from '../flow'
 import type { Context } from './Assist'
 type Line = Item & { dosageUsage: string }
 function Hits({ hits }: { hits: AuditHit[] }) {
@@ -32,7 +33,12 @@ export function Orders({
   current,
   refresh,
   preview = false,
-}: Context & { preview?: boolean }) {
+  waitingForReports = false,
+}: Context & { preview?: boolean; waitingForReports?: boolean }) {
+  const returned = useFlow<
+    { prescription: { id: number; rxNo: string; reviewNote: string }; items: Line[] }[]
+  >(!preview && current ? '/pharmacy/reviews/returned/' + current.id : null)
+  const [replacesId, replace] = useState<number>()
   const [drugs, setDrugs] = useState<(Drug & { stockQty: number; price: number })[]>([]),
     [catalog, setCatalog] = useState<Catalog>()
   const [dept, setDept] = useState('')
@@ -118,11 +124,13 @@ export function Orders({
       else if (kind === 'rx' && regId) {
         const result = await post<{ audit: Audit; prescription: { rxNo: string } }>(
           '/doctor/prescriptions',
-          { regId, items: lines },
+          { regId, items: lines, replacesId },
         )
         setLines([])
+        replace(undefined)
+        returned.refresh()
         report(result.audit)
-        show('处方已开具，待缴费　' + result.prescription.rxNo)
+        show('处方已开具，待药师审方　' + result.prescription.rxNo)
         refresh()
       } else if (kind === 'exam' && regId) {
         const order = await post<{
@@ -158,7 +166,57 @@ export function Orders({
   if (!preview && !current) return <p>请先叫号接诊此患者，再提交医嘱。</p>
   return (
     <>
-      <fieldset disabled={busy}>
+      <fieldset disabled={busy || returned.busy}>
+        {!preview &&
+          returned.data?.map(({ prescription: p, items }) => (
+            <div key={p.id} className="rowline break-all space-y-2">
+              <b className="caution">药师退回 · {p.rxNo}</b>
+              <p>{p.reviewNote}</p>
+              <p>
+                {items
+                  .map((i) => drugs.find((d) => d.id === i.drugId)?.name + ' × ' + i.qty)
+                  .join('、')}
+              </p>
+              <div className="actions">
+                <button
+                  className="outline-btn"
+                  disabled={replacesId === p.id}
+                  onClick={() => {
+                    if (!lines.length || confirm('载入原处方将覆盖当前草稿，是否继续？')) {
+                      replace(p.id)
+                      edit(
+                        items.map(({ drugId, qty, dosageUsage }) => ({ drugId, qty, dosageUsage })),
+                      )
+                    }
+                  }}
+                >
+                  {replacesId === p.id ? '正在修改' : '修改重开'}
+                </button>
+                <button
+                  className="textlink"
+                  onClick={async () => {
+                    if (
+                      confirm('确认撤销这张退回处方？') &&
+                      (await returned.submit(
+                        '/pharmacy/reviews/returned/' + current?.id + '/' + p.id + '/cancel',
+                        {},
+                        '处方已撤销',
+                      ))
+                    ) {
+                      if (replacesId === p.id) {
+                        replace(undefined)
+                        edit([])
+                      }
+                      refresh()
+                    }
+                  }}
+                >
+                  撤销处方
+                </button>
+              </div>
+            </div>
+          ))}
+        {!preview && returned.error && <p role="alert">{returned.error}</p>}
         <h3>{preview ? '处方预检' : '西药处方'}</h3>
         {loaded && !drugs.length && <p className="hint">暂无药品，请联系药房维护药品目录。</p>}
         {preview && demo && (
@@ -243,13 +301,16 @@ export function Orders({
           {!preview && (
             <button
               className="solid"
-              disabled={!valid || lines.some((l) => !l.dosageUsage.trim())}
+              disabled={waitingForReports || !valid || lines.some((l) => !l.dosageUsage.trim())}
               onClick={() => submit('rx')}
             >
-              提交处方
+              {replacesId ? '重新提交处方' : '提交处方'}
             </button>
           )}
         </div>
+        {waitingForReports && (
+          <p className="hint">当前有未完成检查。请点击「转入检查」，报告齐全后复诊开方。</p>
+        )}
         {audit && (
           <div className="rowline">
             <b>

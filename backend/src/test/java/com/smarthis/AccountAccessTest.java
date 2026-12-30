@@ -424,6 +424,7 @@ values ('roster-test',1,?,?,?,1,15.00)
                         + session.path("patientId").asLong()
                         + ",\"items\":[{\"drugId\":1,\"qty\":1}]}";
         request(admin, "/audit/prescription", audit, 200);
+        request(login("pharm1"), "/audit/prescription", audit, 403);
         request(
                 admin,
                 "/admin/users/" + user.path("id").asLong() + "/delete",
@@ -442,7 +443,7 @@ values ('roster-test',1,?,?,?,1,15.00)
                 admin, put("/api/v1" + path).contentType("application/json").content(profile), 409);
         request(admin, path + "/history", null, 200);
         request(admin, "/audit/prescription", audit, 404);
-        request(login("pharm1"), "/audit/prescription", audit, 404);
+        request(login("pharm1"), "/audit/prescription", audit, 403);
         String replacement = verifiedSignup(phone);
         request(null, "/auth/signup", replacement, 200);
         var current = request(admin, byPhone, null, 200);

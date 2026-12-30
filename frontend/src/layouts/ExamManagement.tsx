@@ -26,14 +26,14 @@ export default function ExamManagement() {
   useEffect(() => {
     void load().catch((e) => fail(e.message))
   }, [])
-  async function run(url?: string, body?: Draft) {
+  async function run(url?: string, body?: Draft | { text: string }) {
     lock(true)
     fail('')
     notify('')
     try {
       if (url) {
         await post(url, body ?? {})
-        notify(body ? '检查项目已保存' : '检查已完成，患者路线将自动更新')
+        notify(body && !('text' in body) ? '检查项目已保存' : '检查已完成，患者路线将自动更新')
         edit(undefined)
       }
       await load()
@@ -290,11 +290,13 @@ export default function ExamManagement() {
                   className="outline-btn"
                   disabled={busy}
                   onClick={() => {
-                    if (confirm('确认已完成 ' + l.examName + '？'))
-                      void run('/scheduling/queue/' + l.id + '/complete')
+                    const text = prompt(
+                      '管理员补录报告 · ' + l.examName + '（仅在医技人员未能提交时使用）',
+                    )?.trim()
+                    if (text) void run('/scheduling/queue/' + l.id + '/complete', { text })
                   }}
                 >
-                  确认完成
+                  补录报告
                 </button>
               </div>
             ))}

@@ -107,7 +107,7 @@ public class DoctorServiceImpl implements DoctorService {
 select r.patient_id from registration r join sys_user u on u.id=r.doctor_id
 and u.dept_id=r.dept_id join doctor_schedule s on s.id=r.schedule_id
 and s.dept_id=r.dept_id and s.doctor_id=r.doctor_id
-where r.id=? and r.doctor_id=? and r.status='WAITING'
+where r.id=? and r.doctor_id=? and r.status in ('WAITING','RETURN_WAIT')
 """)
                         .params(regId, Actor.id())
                         .query(Long.class)
@@ -133,11 +133,11 @@ where r.id=? and r.doctor_id=? and r.status='WAITING'
         changed(
                 db.sql(
                                 """
-update registration set status='IN_CONSULT', consult_start=CURRENT_TIMESTAMP
-where id=? and doctor_id=? and status='WAITING'
+update registration set status='IN_CONSULT', consult_start=CURRENT_TIMESTAMP,consult_end=null
+where id=? and doctor_id=? and status in ('WAITING','RETURN_WAIT')
 and exists(select 1 from billing_record where biz_id=? and biz_type='REG' and status='PAID')
 and exists(select 1 from sys_user where id=? and dept_id=registration.dept_id and on_duty_status='ON_DUTY')
-and schedule_id in (select id from doctor_schedule where work_date=CURRENT_DATE)
+and (status='RETURN_WAIT' or schedule_id in (select id from doctor_schedule where work_date=CURRENT_DATE))
 """)
                         .params(regId, Actor.id(), regId, Actor.id())
                         .update());
@@ -166,6 +166,7 @@ and schedule_id in (select id from doctor_schedule where work_date=CURRENT_DATE)
     @Transactional(rollbackFor = Exception.class)
     public Issued prescribe(Rx input) {
         var reg = current(input.regId());
+        require(!openExams(reg.id), 409, "请等待检查报告齐全后再开处方");
         var report =
                 audit.check(
                         reg.patientId,
@@ -179,9 +180,33 @@ and schedule_id in (select id from doctor_schedule where work_date=CURRENT_DATE)
         rx.rxNo = Actor.number("RX");
         rx.auditStatus = report.status();
         rx.auditSummary =
-                String.join(",", report.hits().stream().map(AuditService.Hit::ruleCode).toList());
+                String.join(
+                        ",",
+                        report.hits().stream().map(h -> h.ruleCode() + " " + h.reason()).toList());
+        if (rx.auditSummary.length() > 990)
+            rx.auditSummary = rx.auditSummary.substring(0, 990) + "…";
         boolean block = "BLOCK".equals(report.status());
-        rx.status = block ? "AUDIT_BLOCKED" : "PENDING_PAY";
+        rx.status = block ? "AUDIT_BLOCKED" : "PENDING_REVIEW";
+        rx.replacesId = input.replacesId();
+        if (rx.replacesId != null) {
+            require(
+                    db.sql(
+                                    "select id from prescription where reg_id=? and id=? and"
+                                            + " status='RETURNED' for update")
+                            .params(reg.id, rx.replacesId)
+                            .query(Long.class)
+                            .optional()
+                            .isPresent(),
+                    409,
+                    "该退回处方已处理或不属于本次就诊");
+            if (!block)
+                changed(
+                        db.sql(
+                                        "update prescription set status='REPLACED' where id=? and"
+                                                + " status='RETURNED'")
+                                .param(rx.replacesId)
+                                .update());
+        }
         rx.totalAmount = BigDecimal.ZERO;
         List<PrescriptionItem> details = new ArrayList<>();
         for (var item : input.items()) {
@@ -201,7 +226,6 @@ and schedule_id in (select id from doctor_schedule where work_date=CURRENT_DATE)
             line.prescriptionId = rx.id;
             lines.insert(line);
         }
-        if (!block) bills.create(reg, "RX", rx.id, rx.totalAmount);
         return new Issued(rx, report);
     }
 
@@ -266,14 +290,35 @@ and schedule_id in (select id from doctor_schedule where work_date=CURRENT_DATE)
     @Transactional(rollbackFor = Exception.class)
     public Registration finish(long regId) {
         current(regId);
+        require(
+                db.sql(
+                                "select id from prescription where reg_id=? and status='RETURNED'"
+                                        + " for update")
+                        .param(regId)
+                        .query(Long.class)
+                        .list()
+                        .isEmpty(),
+                409,
+                "有退回处方，请先修改重开或撤销");
+        boolean waiting = openExams(regId);
         changed(
                 db.sql(
-                                "update registration set status='COMPLETED',"
-                                        + " consult_end=CURRENT_TIMESTAMP where id=? and"
+                                "update registration set status=?,consult_end=case when ?=1 then"
+                                        + " null else CURRENT_TIMESTAMP end where id=? and"
                                         + " status='IN_CONSULT'")
-                        .param(regId)
+                        .params(waiting ? "WAIT_EXAM" : "COMPLETED", waiting ? 1 : 0, regId)
                         .update());
         return regs.selectById(regId);
+    }
+
+    private boolean openExams(long id) {
+        return !db.sql(
+                        "select id from exam_order where reg_id=? and status in"
+                                + " ('PENDING_PAY','SCHEDULED') for update")
+                .param(id)
+                .query(Long.class)
+                .list()
+                .isEmpty();
     }
 
     private QueryWrapper<Registration> today() {
@@ -284,13 +329,14 @@ and schedule_id in (select id from doctor_schedule where work_date=CURRENT_DATE)
                         Actor.id())
                 .inSql(
                         "schedule_id",
-                        "select id from doctor_schedule s where work_date=CURRENT_DATE and"
+                        "select id from doctor_schedule s where (work_date=CURRENT_DATE or"
+                                + " registration.status='RETURN_WAIT') and"
                                 + " s.dept_id=registration.dept_id and"
                                 + " s.doctor_id=registration.doctor_id");
     }
 
     private QueryWrapper<Registration> waiting() {
-        return today().eq("status", "WAITING")
+        return today().in("status", "WAITING", "RETURN_WAIT")
                 .inSql(
                         "id",
                         "select biz_id from billing_record where biz_type='REG' and status='PAID'");

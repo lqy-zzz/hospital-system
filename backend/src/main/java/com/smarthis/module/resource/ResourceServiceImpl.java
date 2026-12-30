@@ -89,7 +89,8 @@ public class ResourceServiceImpl implements ResourceService {
                     require(
                             db.sql(
                                             """
-select id from registration where dept_id=? and status in ('WAITING','IN_CONSULT')
+select id from registration where dept_id=? and (status in ('WAITING','IN_CONSULT','WAIT_EXAM','RETURN_WAIT')
+or exists(select 1 from prescription p where p.reg_id=registration.id and p.status in ('PENDING_REVIEW','RETURNED')))
 limit 1 for update
 """)
                                     .param(input.id)

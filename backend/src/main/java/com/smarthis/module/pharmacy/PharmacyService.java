@@ -10,7 +10,11 @@ import java.util.*;
 public interface PharmacyService {
     record DrugView(@com.fasterxml.jackson.annotation.JsonUnwrapped Drug drug, boolean lowStock) {}
 
-    record Pending(Prescription prescription, List<PrescriptionItem> items) {}
+    record Pending(
+            String patientName,
+            String patientNo,
+            Prescription prescription,
+            List<PrescriptionItem> items) {}
 
     record Supply(
             Long id,

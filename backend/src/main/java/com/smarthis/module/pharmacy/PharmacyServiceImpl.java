@@ -90,7 +90,18 @@ public class PharmacyServiceImpl implements PharmacyService {
     @Override
     public List<Pending> pending() {
         return rx.selectList(new QueryWrapper<Prescription>().eq("status", "PAID")).stream()
-                .map(p -> new Pending(p, items(p.id)))
+                .map(
+                        p ->
+                                db.sql("select name,patient_no from patient_profile where id=?")
+                                        .param(p.patientId)
+                                        .query(
+                                                (rs, i) ->
+                                                        new Pending(
+                                                                rs.getString(1),
+                                                                rs.getString(2),
+                                                                p,
+                                                                items(p.id)))
+                                        .single())
                 .toList();
     }
 

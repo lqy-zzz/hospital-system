@@ -1,0 +1,101 @@
+package com.smarthis.module.scheduling;
+
+import com.smarthis.common.*;
+
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.*;
+
+import java.time.*;
+import java.util.List;
+
+@RestController
+@RequestMapping("/api/v1/scheduling")
+public class JourneyController {
+    private final JdbcClient db;
+
+    public JourneyController(JdbcClient db) {
+        this.db = db;
+    }
+
+    record Visit(
+            long id,
+            String regNo,
+            String department,
+            String doctorName,
+            LocalDate workDate,
+            int queueNumber,
+            String status,
+            String payment,
+            String diagnosis,
+            String advice) {}
+
+    record Exam(
+            long id,
+            long regId,
+            String examName,
+            String room,
+            int floorNo,
+            String status,
+            String reportText,
+            LocalDateTime finishedAt,
+            String reporter) {}
+
+    record Rx(
+            long id,
+            long regId,
+            String rxNo,
+            String status,
+            String reviewNote,
+            LocalDateTime dispensedAt) {}
+
+    record Progress(List<Visit> visits, List<Exam> exams, List<Rx> prescriptions) {}
+
+    @GetMapping("/journey")
+    @PreAuthorize("hasRole('PATIENT')")
+    @Transactional(readOnly = true)
+    public Result<?> journey() {
+        var user = Actor.id();
+        var visits =
+                db.sql(
+                                """
+select r.id,r.reg_no,d.name as department,u.real_name as doctor_name,s.work_date,r.queue_number,
+r.status,b.status as payment,m.diagnosis,m.advice
+from registration r join patient_profile p on r.patient_id=p.id
+join doctor_schedule s on s.id=r.schedule_id join department d on r.dept_id=d.id
+join sys_user u on u.id=r.doctor_id
+left join billing_record b on b.biz_type='REG' and b.biz_id=r.id and b.patient_id=p.id
+left join medical_record m on m.reg_id=r.id and m.patient_id=p.id
+where p.user_id=? and r.status<>'CANCELLED' order by r.id desc
+""")
+                        .param(user)
+                        .query(Visit.class)
+                        .list();
+        var exams =
+                db.sql(
+                                """
+select s.id,o.reg_id,s.exam_name,d.name as room,s.floor_no,
+case when o.status='PENDING_PAY' then o.status else s.status end as status,
+s.report_text,s.finished_at,u.real_name as reporter
+from exam_order o join patient_profile p on o.patient_id=p.id
+join exam_schedule_plan s on o.id=s.exam_order_id join department d on d.id=s.dept_id
+left join sys_user u on u.id=s.technician_id
+where p.user_id=? and o.status<>'CANCELLED' order by o.id,s.step_order
+""")
+                        .param(user)
+                        .query(Exam.class)
+                        .list();
+        var rx =
+                db.sql(
+                                """
+select x.id,x.reg_id,x.rx_no,x.status,x.review_note,x.dispensed_at
+from prescription x join patient_profile p on p.id=x.patient_id
+where p.user_id=? and x.status not in ('AUDIT_BLOCKED','REPLACED','CANCELLED') order by x.id
+""")
+                        .param(user)
+                        .query(Rx.class)
+                        .list();
+        return Result.ok(new Progress(visits, exams, rx));
+    }
+}

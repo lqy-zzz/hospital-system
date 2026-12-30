@@ -1,8 +1,10 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useRef, useEffect, useState, type FormEvent } from 'react'
 import { get, post, type Drug } from '../../api'
 
 type Inventory = Drug & { stockQty: number; safetyStock: number; lowStock: boolean }
 type Pending = {
+  patientName: string
+  patientNo: string
   prescription: { id: number; rxNo: string; patientId: number }
   items: { id: number; drugName: string; qty: number; dosageUsage: string }[]
 }
@@ -14,23 +16,39 @@ export default function Pharmacy() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
-  async function refresh() {
-    setBusy(true)
+  const version = useRef(0)
+  async function refresh(quiet = false) {
+    const n = ++version.current
+    if (!quiet) setBusy(true)
     try {
       const [inventory, prescriptions] = await Promise.all([
         get<Inventory[]>('/pharmacy/drugs'),
         get<Pending[]>('/pharmacy/prescriptions/pending'),
       ])
+      if (n !== version.current) return
       setDrugs(inventory)
       setPending(prescriptions)
     } catch (e) {
+      if (n !== version.current || quiet) return
       setError((prior) => [prior, (e as Error).message].filter(Boolean).join('。'))
       setPending([])
       setDrugs([])
     } finally {
-      setBusy(false)
+      if (!quiet) setBusy(false)
     }
   }
+  useEffect(() => {
+    if (busy) return
+    const sync = () => {
+      if (!document.hidden) void refresh(true)
+    }
+    const timer = setInterval(sync, 10000)
+    window.addEventListener('focus', sync)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('focus', sync)
+    }
+  }, [busy])
   useEffect(() => {
     void refresh()
   }, [])
@@ -99,9 +117,9 @@ export default function Pharmacy() {
         <h2>待发处方复核</h2>
         {busy && <p>正在更新…</p>}
         {!busy && !error && !pending.length && <p>暂无待发处方</p>}
-        {pending.map(({ prescription: rx, items }) => (
+        {pending.map(({ prescription: rx, patientName, patientNo, items }) => (
           <article className="border-t py-3 space-y-2" key={rx.id}>
-            <b>{rx.rxNo}</b> · 患者 #{rx.patientId}
+            <b>{rx.rxNo}</b> · {patientName} · {patientNo}
             <ul>
               {items.map((item) => (
                 <li key={item.id}>

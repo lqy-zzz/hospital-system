@@ -4,7 +4,7 @@ import ClinicManagement, { type Unit } from './ClinicManagement'
 import { Plus } from 'lucide-react'
 import { get, post, type User, type Patient } from '../api'
 import { chart } from './navigation'
-export function Finder({ cashier, exact }: { cashier: boolean; exact:boolean }) {
+export function Finder({ cashier, exact }: { cashier: boolean; exact: boolean }) {
   const [term, setTerm] = useState(''),
     [rows, setRows] = useState<Patient[]>([]),
     [error, fail] = useState('')
@@ -26,7 +26,7 @@ export function Finder({ cashier, exact }: { cashier: boolean; exact:boolean }) 
       live = false
       clearTimeout(timer)
     }
-  }, [term,cashier])
+  }, [term, cashier])
   return (
     <>
       <h2>全局患者快搜</h2>
@@ -63,6 +63,7 @@ export const roles = {
   ADMIN: '管理员',
   DOCTOR: '医生',
   CASHIER: '收费员',
+  TECH: '医技人员',
   PHARMACIST: '药师',
   PATIENT: '患者',
 }
@@ -70,6 +71,7 @@ type ManagedUser = User & { enabled: boolean; pendingReview: boolean; deptId: nu
 
 const unitTypes: Partial<Record<User['role'], string>> = {
   DOCTOR: 'OUTPATIENT',
+  TECH: 'EXAM',
   PHARMACIST: 'PHARMACY',
   CASHIER: 'CASHIER',
 }
@@ -366,7 +368,7 @@ export function Administration() {
   const [adding, setAdding] = useState(false)
   const [editing, edit] = useState<Unit>()
   const [section, setSection] = useState('accounts')
-  const manage=section==='clinics'
+  const manage = section === 'clinics'
   function refresh(message: string) {
     notify(message)
     reload((n) => n + 1)
@@ -409,21 +411,23 @@ export function Administration() {
     <section className="panel">
       <div className="flex items-center justify-between gap-3">
         <h2>系统管理</h2>
-        {section !== 'exams' && <button
-          className="solid"
-          onClick={() => {
-            notify('')
-            setAdding(true)
-          }}
-        >
-          <Plus size={16} aria-hidden="true" />
-          新增门诊
-        </button>}
+        {section !== 'exams' && (
+          <button
+            className="solid"
+            onClick={() => {
+              notify('')
+              setAdding(true)
+            }}
+          >
+            <Plus size={16} aria-hidden="true" />
+            新增门诊
+          </button>
+        )}
       </div>
       <div className="actions mt-4">
         <button
-          className={section==='accounts' ? 'solid' : 'outline-btn'}
-          aria-pressed={section==='accounts'}
+          className={section === 'accounts' ? 'solid' : 'outline-btn'}
+          aria-pressed={section === 'accounts'}
           onClick={() => {
             setSection('accounts')
             notify('')
@@ -442,7 +446,16 @@ export function Administration() {
         >
           门诊管理
         </button>
-        <button className={section==='exams'?'solid':'outline-btn'} aria-pressed={section==='exams'} onClick={()=>{setSection('exams');notify('')}}>检查项目管理</button>
+        <button
+          className={section === 'exams' ? 'solid' : 'outline-btn'}
+          aria-pressed={section === 'exams'}
+          onClick={() => {
+            setSection('exams')
+            notify('')
+          }}
+        >
+          检查项目管理
+        </button>
       </div>
       {(adding || editing) && (
         <ClinicForm
@@ -460,7 +473,9 @@ export function Administration() {
       )}
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
-      {section==='exams'? <ExamManagement/>:manage ? (
+      {section === 'exams' ? (
+        <ExamManagement />
+      ) : manage ? (
         <ClinicManagement units={units} edit={edit} refresh={refresh} />
       ) : (
         <>
@@ -571,8 +586,9 @@ export function DutySelect({ refresh }: { refresh: () => void }) {
                 await post('/doctor/duty-status', { onDutyStatus })
                 refresh()
                 if (onDutyStatus === 'ON_DUTY') {
-                  const summary = await get<{remainQuota:number}>('/doctor/summary')
-                  if (summary.remainQuota === 0) window.alert('您今日暂无排班号源，患者暂时无法挂号，请联系管理员放号')
+                  const summary = await get<{ remainQuota: number }>('/doctor/summary')
+                  if (summary.remainQuota === 0)
+                    window.alert('您今日暂无排班号源，患者暂时无法挂号，请联系管理员放号')
                 }
               } catch (e) {
                 fail((e as Error).message)

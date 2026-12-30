@@ -51,10 +51,87 @@ public class LiveExamController {
                         .list());
     }
 
+    record Ticket(
+            long id,
+            String orderNo,
+            String examName,
+            String patientName,
+            String status,
+            LocalDateTime paidAt,
+            Long technicianId) {}
+
+    @GetMapping("/tech/queue")
+    @PreAuthorize("hasRole('TECH')")
+    public Result<?> tickets() {
+        return Result.ok(
+                db.sql(
+                                """
+select s.id,o.order_no,s.exam_name,(select name from patient_profile where id=o.patient_id) as patient_name,
+s.status,b.paid_at,s.technician_id
+"""
+                                        + ExamQueues.PAID
+                                        + """
+ and s.dept_id=(select dept_id from sys_user where id=? and enabled=1)
+ order by b.paid_at,b.id,s.step_order
+""")
+                        .param(Actor.id())
+                        .query(Ticket.class)
+                        .list());
+    }
+
+    record Report(
+            @jakarta.validation.constraints.NotBlank
+                    @jakarta.validation.constraints.Size(max = 2000)
+                    String text) {}
+
+    @PostMapping("/tech/{id}/call")
+    @PreAuthorize("hasRole('TECH')")
+    @Transactional(rollbackFor = Exception.class)
+    public Result<?> call(@PathVariable long id) {
+        return process(id, null);
+    }
+
+    @PostMapping("/tech/{id}/report")
+    @PreAuthorize("hasRole('TECH')")
+    @Transactional(rollbackFor = Exception.class)
+    public Result<?> report(
+            @PathVariable long id, @jakarta.validation.Valid @RequestBody Report input) {
+        return process(id, input.text().strip());
+    }
+
     @PostMapping("/queue/{id}/complete")
     @PreAuthorize("hasRole('ADMIN')")
     @Transactional(rollbackFor = Exception.class)
-    public Result<?> complete(@PathVariable long id) {
+    public Result<?> complete(
+            @PathVariable long id, @jakarta.validation.Valid @RequestBody Report input) {
+        return process(id, input.text().strip());
+    }
+
+    private Result<?> process(long id, String text) {
+        // 先锁就诊，再锁具体检查，串行处理同一挂号下多张申请单的最后一份报告。
+        var reg =
+                db.sql(
+                                """
+select id from registration where id=(select o.reg_id from exam_order o
+join exam_schedule_plan s on s.exam_order_id=o.id where s.id=?) for update
+""")
+                        .param(id)
+                        .query(Long.class)
+                        .optional();
+        if (Actor.is("TECH"))
+            require(
+                    db.sql(
+                                    """
+select u.id from sys_user u join department d on d.id=u.dept_id
+where u.id=? and u.enabled=1 and d.enabled=1 and d.dept_type='EXAM'
+and d.id=(select dept_id from exam_schedule_plan where id=?) for update
+""")
+                            .params(Actor.id(), id)
+                            .query(Long.class)
+                            .optional()
+                            .isPresent(),
+                    403,
+                    "仅可操作本人检查室的项目");
         long order =
                 found(
                         db.sql("select o.id " + ExamQueues.PAID + " and s.id=? for update")
@@ -76,12 +153,28 @@ public class LiveExamController {
                             "请先完成前置项目并满足间隔要求");
                 }
         }
+        if (text == null) {
+            changed(
+                    db.sql(
+                                    "update exam_schedule_plan set"
+                                        + " status='CALLED',technician_id=?,called_at=current_timestamp"
+                                        + " where id=? and status='PENDING'")
+                            .params(Actor.id(), id)
+                            .update());
+            return Result.ok(true);
+        }
+        if (Actor.is("TECH"))
+            require(
+                    "CALLED".equals(step.status) && Objects.equals(step.technicianId, Actor.id()),
+                    409,
+                    "请由叫号人员提交报告");
         changed(
                 db.sql(
-                                "update exam_schedule_plan set"
-                                    + " status='DONE',finished_at=current_timestamp where id=? and"
-                                    + " status in ('PENDING','CALLED')")
-                        .param(id)
+                                """
+update exam_schedule_plan set status='DONE',finished_at=current_timestamp,technician_id=?,report_text=?
+where id=? and status in ('PENDING','CALLED')
+""")
+                        .params(Actor.id(), text, id)
                         .update());
         db.sql(
                         """
@@ -90,13 +183,24 @@ and not exists(select 1 from exam_schedule_plan where exam_order_id=? and status
 """)
                 .params(order, order)
                 .update();
+        reg.ifPresent(
+                r ->
+                        db.sql(
+                                        """
+update registration set status='RETURN_WAIT' where id=? and status='WAIT_EXAM'
+and not exists(select 1 from exam_order where reg_id=? and status in ('PENDING_PAY','SCHEDULED'))
+""")
+                                .params(r, r)
+                                .update());
         return Result.ok(true);
     }
 
     private int remaining(ExamSchedulePlan p, ExamDependency edge) {
         if (p.finishedAt == null || edge.minGapMinutes == 0) return 0;
         long millis =
-                Duration.between(db.sql("select localtimestamp").query(LocalDateTime.class).single(), p.finishedAt.plusMinutes(edge.minGapMinutes))
+                Duration.between(
+                                db.sql("select localtimestamp").query(LocalDateTime.class).single(),
+                                p.finishedAt.plusMinutes(edge.minGapMinutes))
                         .toMillis();
         return (int) Math.max(0, (millis + 59999) / 60000);
     }
@@ -123,7 +227,7 @@ and not exists(select 1 from exam_schedule_plan where exam_order_id=? and status
         int unpaid =
                 db.sql(
                                 "select count(*) from exam_order where patient_id=? and"
-                                    + " status='PENDING_PAY'")
+                                        + " status='PENDING_PAY'")
                         .param(patient)
                         .query(Integer.class)
                         .single();
