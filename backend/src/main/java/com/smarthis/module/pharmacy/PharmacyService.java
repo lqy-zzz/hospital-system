@@ -26,6 +26,8 @@ public interface PharmacyService {
             @PositiveOrZero BigDecimal price,
             @Positive Integer maxSingleDose,
             @Positive int stockQty,
+            @NotBlank @Size(max = 48) String batchNo,
+            @NotNull @FutureOrPresent java.time.LocalDate expiresOn,
             @PositiveOrZero Integer safetyStock,
             @Pattern(regexp = "WEST|TCM") String pharmacyType) {}
 

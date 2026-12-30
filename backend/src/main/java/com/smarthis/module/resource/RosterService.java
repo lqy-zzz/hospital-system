@@ -12,17 +12,26 @@ import java.util.*;
 public class RosterService {
     private final JdbcClient db;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.smarthis.module.resource.ClinicHours hours;
+
     public RosterService(JdbcClient db) {
         this.db = db;
     }
 
-    public record Duty(LocalDate date, String shift, String clinic, int remaining, int total) {}
+    public record Duty(
+            LocalDate date,
+            String shift,
+            String clinic,
+            int remaining,
+            int total,
+            boolean expired) {}
 
     public List<Duty> duties(long doctor) {
         var today = LocalDate.now();
         return db.sql(
                         """
-select s.work_date, s.time_slot, d.name, s.remain_quota, s.total_quota
+select s.work_date, s.time_slot, d.name, s.remain_quota, s.total_quota,d.am_minutes,d.pm_minutes
 from doctor_schedule s join department d on d.id=s.dept_id
 join sys_user u on u.id=s.doctor_id and u.dept_id=s.dept_id
 where s.doctor_id=? and s.work_date between ? and ? and s.status in ('OPEN','FULL')
@@ -37,7 +46,14 @@ order by s.work_date, case s.time_slot when 'AM' then 1 when 'PM' then 2 else 3 
                                         rs.getString(2),
                                         rs.getString(3),
                                         rs.getInt(4),
-                                        rs.getInt(5)))
+                                        rs.getInt(5),
+                                        ClinicHours.expired(
+                                                rs.getDate(1).toLocalDate(),
+                                                ClinicHours.end(
+                                                        rs.getString(2),
+                                                        rs.getInt(6),
+                                                        rs.getInt(7)),
+                                                hours.now())))
                 .list();
     }
 
@@ -67,19 +83,54 @@ order by s.work_date, case s.time_slot when 'AM' then 1 when 'PM' then 2 else 3 
                         .query(Integer.class)
                         .optional();
         if (minutes.isEmpty()) return 0;
-        int capacity = Math.max(1, 180 / minutes.get());
+        var policy =
+                db.sql("select am_minutes,pm_minutes,return_percent from department where id=?")
+                        .param(dept)
+                        .query((rs, i) -> new int[] {rs.getInt(1), rs.getInt(2), rs.getInt(3)})
+                        .single();
+        Map<Long, IntSummaryStatistics> history = new HashMap<>();
+        db.sql(
+                        """
+select doctor_id,consult_start,consult_end from registration where dept_id=? and status='COMPLETED' and consult_start>=? and consult_end is not null
+""")
+                .params(dept, today.minusDays(28).atStartOfDay())
+                .query(
+                        rs -> {
+                            while (rs.next()) {
+                                long elapsed =
+                                        java.time.Duration.between(
+                                                        rs.getTimestamp(2).toLocalDateTime(),
+                                                        rs.getTimestamp(3).toLocalDateTime())
+                                                .toMinutes();
+                                if (elapsed >= 2 && elapsed <= 120)
+                                    history.computeIfAbsent(
+                                                    rs.getLong(1), k -> new IntSummaryStatistics())
+                                            .accept((int) elapsed);
+                            }
+                            return true;
+                        });
         Map<DayShift, List<Integer>> demand = new HashMap<>();
-        for (var sample : db.sql("""
-                select s.work_date,s.time_slot,count(r.id)
-                from doctor_schedule s left join registration r on r.schedule_id=s.id
-                    and r.status<>'CANCELLED'
-                where s.dept_id=? and s.work_date>=? and s.work_date<? and s.status<>'CLOSED'
-                group by s.id,s.work_date,s.time_slot
-                """).params(dept, today.minusDays(28), today)
-                .query((rs, row) -> new Demand(rs.getDate(1).toLocalDate(), rs.getString(2), rs.getInt(3)))
-                .list()) {
-            demand.computeIfAbsent(new DayShift(sample.date().getDayOfWeek(), sample.shift()),
-                    key -> new ArrayList<>()).add(sample.registrations());
+        for (var sample :
+                db.sql(
+                                """
+select s.work_date,s.time_slot,count(r.id)
+from doctor_schedule s left join registration r on r.schedule_id=s.id
+    and r.status<>'CANCELLED'
+where s.dept_id=? and s.work_date>=? and s.work_date<? and s.status<>'CLOSED'
+group by s.id,s.work_date,s.time_slot
+""")
+                        .params(dept, today.minusDays(28), today)
+                        .query(
+                                (rs, row) ->
+                                        new Demand(
+                                                rs.getDate(1).toLocalDate(),
+                                                rs.getString(2),
+                                                rs.getInt(3)))
+                        .list()) {
+            demand.computeIfAbsent(
+                            new DayShift(sample.date().getDayOfWeek(), sample.shift()),
+                            key -> new ArrayList<>())
+                    .add(sample.registrations());
         }
         var doctors =
                 db.sql(
@@ -122,18 +173,40 @@ and role='DOCTOR' order by id for update
                 loads.computeIfAbsent(day, k -> new Load());
             }
             // 优先覆盖同科出诊较少的日期，人数相同时交替上下午。
-            candidates.sort(Comparator.<LocalDate>comparingInt(day -> loads.get(day).total())
-                    .thenComparing(Comparator.comparingInt((LocalDate day) ->
-                            forecast(demand, day, "AM") + forecast(demand, day, "PM")).reversed()));
+            candidates.sort(
+                    Comparator.<LocalDate>comparingInt(day -> loads.get(day).total())
+                            .thenComparing(
+                                    Comparator.comparingInt(
+                                                    (LocalDate day) ->
+                                                            forecast(demand, day, "AM")
+                                                                    + forecast(demand, day, "PM"))
+                                            .reversed()));
             for (var day : candidates) {
                 if (!canAdd(days, day)) continue;
                 var load = loads.get(day);
                 int am = forecast(demand, day, "AM");
                 int pm = forecast(demand, day, "PM");
                 String shift = load.shift(day, doctor, am, pm);
+                if (ClinicHours.expired(
+                        day, ClinicHours.end("PM", policy[0], policy[1]), hours.now())) continue;
+                if (ClinicHours.expired(
+                        day, ClinicHours.end("AM", policy[0], policy[1]), hours.now()))
+                    shift = "PM";
                 int expected = "AM".equals(shift) ? am : pm;
-                int quota = expected < 0 ? capacity
-                        : Math.min(capacity, Math.max((capacity + 1) / 2, expected + Math.max(1, capacity / 10)));
+                int capacity =
+                        capacity(
+                                policy["AM".equals(shift) ? 0 : 1],
+                                policy[2],
+                                minutes.get(),
+                                history.get(doctor));
+                int quota =
+                        expected < 0
+                                ? capacity
+                                : Math.min(
+                                        capacity,
+                                        Math.max(
+                                                (capacity + 1) / 2,
+                                                expected + Math.max(1, capacity / 10)));
                 db.sql(
                                 """
 insert into doctor_schedule(doctor_id,dept_id,work_date,time_slot,total_quota,remain_quota)
@@ -147,6 +220,17 @@ values(?,?,?,?,?,?)
             }
         }
         return created;
+    }
+
+    public static int capacity(int duration, int reserve, int average, IntSummaryStatistics stats) {
+        int perVisit = average;
+        if (stats != null && stats.getCount() >= 3)
+            perVisit =
+                    Math.clamp(
+                            (stats.getSum() + stats.getCount() - 1) / stats.getCount(),
+                            Math.max(1, (average + 1) / 2),
+                            average * 2);
+        return Math.max(1, duration * (100 - reserve) / (100 * perVisit));
     }
 
     private record DayShift(java.time.DayOfWeek weekday, String shift) {}

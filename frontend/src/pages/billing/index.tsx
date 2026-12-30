@@ -1,7 +1,13 @@
+import { ExamActions } from '../ExamActions'
 import { useRef, useEffect, useState } from 'react'
 import { get, post, type User } from '../../api'
 
 type Bill = {
+  bizId: number
+  orderStatus?: string
+  appointmentDate?: string
+  refundAmount?: number
+  refundable?: number | null
   id: number
   billNo: string
   regId: number
@@ -164,7 +170,20 @@ export default function Billing({ user }: { user: User }) {
                 {summary.records.map((bill) => (
                   <tr key={bill.id}>
                     <td>{labels[bill.bizType]}</td>
-                    <td>{bill.billNo}</td>
+                    <td>
+                      {bill.billNo} · 挂号 #{bill.regId}
+                      {bill.bizType === 'EXAM' &&
+                        bill.status === 'PAID' &&
+                        bill.orderStatus === 'SCHEDULED' && (
+                          <ExamActions
+                            id={bill.bizId}
+                            date={bill.appointmentDate}
+                            refund={bill.refundable}
+                            refresh={refresh}
+                          />
+                        )}
+                      {bill.refundAmount != null && <p>已退 {money(bill.refundAmount)}</p>}
+                    </td>
                     <td>{money(bill.amount)}</td>
                     <td>
                       <span className={bill.status === 'REFUNDED' ? 'badge amber' : 'badge NORMAL'}>

@@ -264,6 +264,9 @@ function ClinicForm({
         floorNo: Number(form.get('floorNo')),
         zoneIndex: Number(form.get('zoneIndex')),
         avgServiceMinutes: Number(form.get('avgServiceMinutes')),
+        amMinutes: Number(form.get('amMinutes')),
+        pmMinutes: Number(form.get('pmMinutes')),
+        returnPercent: Number(form.get('returnPercent')),
       })
       onCreated(unit)
     } catch (e) {
@@ -349,6 +352,28 @@ function ClinicForm({
               defaultValue={current?.avgServiceMinutes ?? 10}
             />
           </label>
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                ['amMinutes', '上午时长（分）', 30, 300, 180],
+                ['pmMinutes', '下午时长（分）', 30, 240, 180],
+                ['returnPercent', '复诊预留（%）', 0, 50, 10],
+              ] as const
+            ).map(([key, label, min, max, def]) => (
+              <label key={key}>
+                {label}
+                <input
+                  className="entry mt-1"
+                  type="number"
+                  name={key}
+                  min={min}
+                  max={max}
+                  defaultValue={current?.[key] ?? def}
+                  required
+                />
+              </label>
+            ))}
+          </div>
           {error && <p role="alert">{error}</p>}
           <div className="actions justify-end">
             <button type="button" className="outline-btn" onClick={close}>

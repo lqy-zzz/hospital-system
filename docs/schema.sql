@@ -13,6 +13,7 @@ SET FOREIGN_KEY_CHECKS = 0;
 -- ----------------------------------------------------------------------------
 DROP TABLE IF EXISTS sys_user;
 CREATE TABLE sys_user (
+    duty_date           DATE,
     id              BIGINT       NOT NULL AUTO_INCREMENT PRIMARY KEY,
     username        VARCHAR(50)  NOT NULL UNIQUE COMMENT '登录账号',
     password_hash   VARCHAR(100) NOT NULL COMMENT 'BCrypt 密码哈希',
@@ -60,6 +61,9 @@ CREATE TABLE patient_profile (
 -- ----------------------------------------------------------------------------
 DROP TABLE IF EXISTS department;
 CREATE TABLE department (
+    am_minutes          INT NOT NULL DEFAULT 180,
+    pm_minutes          INT NOT NULL DEFAULT 180,
+    return_percent      INT NOT NULL DEFAULT 10,
     id                  BIGINT       NOT NULL AUTO_INCREMENT PRIMARY KEY,
     code                VARCHAR(32)  NOT NULL UNIQUE COMMENT '科室编码，如 CARDIOLOGY / CT / LAB',
     name                VARCHAR(60)  NOT NULL COMMENT '科室名称',
@@ -140,6 +144,12 @@ CREATE TABLE medical_record (
 -- ----------------------------------------------------------------------------
 -- 7. drug — 药品字典与库存（乐观锁防超卖）
 -- ----------------------------------------------------------------------------
+DROP TABLE IF EXISTS drug_batch;
+create table if not exists drug_batch (
+ id bigint auto_increment primary key, drug_id bigint not null, batch_no varchar(48) not null,
+ expires_on date not null, remaining int not null, unique(drug_id,batch_no)
+);
+
 DROP TABLE IF EXISTS drug;
 CREATE TABLE drug (
     id              BIGINT        NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -184,6 +194,8 @@ CREATE TABLE drug_audit_rule (
 -- ----------------------------------------------------------------------------
 DROP TABLE IF EXISTS prescription;
 CREATE TABLE prescription (
+    dose_count          INT,
+    preparation         VARCHAR(200),
     id              BIGINT        NOT NULL AUTO_INCREMENT PRIMARY KEY,
     rx_no           VARCHAR(32)   NOT NULL UNIQUE COMMENT '处方号',
     pharmacy_type   VARCHAR(8) NOT NULL DEFAULT 'WEST',
@@ -256,6 +268,11 @@ CREATE TABLE exam_dependency (
 -- ----------------------------------------------------------------------------
 DROP TABLE IF EXISTS exam_order;
 CREATE TABLE exam_order (
+    appointment_date    DATE,
+    refund_amount       DECIMAL(10,2),
+    refund_reason       VARCHAR(200),
+    refunded_at         DATETIME,
+    refunded_by         BIGINT,
     id                  BIGINT        NOT NULL AUTO_INCREMENT PRIMARY KEY,
     order_no            VARCHAR(32)   NOT NULL UNIQUE,
     reg_id              BIGINT        NOT NULL,
@@ -273,6 +290,8 @@ CREATE TABLE exam_order (
 
 DROP TABLE IF EXISTS exam_schedule_plan;
 CREATE TABLE exam_schedule_plan (
+    handover_from       BIGINT,
+    handover_at         DATETIME,
     id                  BIGINT      NOT NULL AUTO_INCREMENT PRIMARY KEY,
     exam_order_id       BIGINT      NOT NULL,
     input_order         INT         COMMENT '医生原始勾选顺序',

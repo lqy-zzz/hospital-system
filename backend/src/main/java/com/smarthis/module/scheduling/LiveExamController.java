@@ -71,7 +71,7 @@ s.status,b.paid_at,s.technician_id
 """
                                         + ExamQueues.PAID
                                         + """
- and s.dept_id=(select dept_id from sys_user where id=? and enabled=1)
+ and s.dept_id=(select dept_id from sys_user where id=? and enabled=1 and on_duty_status='ON_DUTY' and duty_date=current_date)
  order by b.paid_at,b.id,s.step_order
 """)
                         .param(Actor.id())
@@ -84,20 +84,83 @@ s.status,b.paid_at,s.technician_id
     @GetMapping("/tech/duty")
     @PreAuthorize("hasRole('TECH')")
     public Result<?> duty() {
-        return Result.ok(db.sql("select on_duty_status from sys_user where id=?")
-                .param(Actor.id()).query(String.class).single().equals("ON_DUTY"));
+        return Result.ok(
+                db.sql(
+                                "select case when duty_date=current_date then on_duty_status else"
+                                        + " 'OFF_DUTY' end from sys_user where id=?")
+                        .param(Actor.id())
+                        .query(String.class)
+                        .single()
+                        .equals("ON_DUTY"));
     }
 
     @PostMapping("/tech/duty")
     @PreAuthorize("hasRole('TECH')")
     @Transactional(rollbackFor = Exception.class)
     public Result<?> updateDuty(@jakarta.validation.Valid @RequestBody Duty input) {
-        changed(db.sql("""
-                update sys_user set on_duty_status=? where id=? and enabled=1 and role='TECH'
+        var room = room();
+        if (input.onDuty()) ExamStaff.onDuty(db, room);
+        else ExamStaff.leave(db, room, Actor.id());
+        changed(
+                db.sql(
+                                """
+update sys_user set on_duty_status=?,duty_date=current_date where id=? and enabled=1 and role='TECH'
                 and exists(select 1 from department d where d.id=sys_user.dept_id and d.enabled=1
                 and d.dept_type='EXAM')
-                """).params(input.onDuty() ? "ON_DUTY" : "OFF_DUTY", Actor.id()).update());
+""")
+                        .params(input.onDuty() ? "ON_DUTY" : "OFF_DUTY", Actor.id())
+                        .update());
         return Result.ok(input.onDuty());
+    }
+
+    private long room() {
+        return found(
+                db.sql("select dept_id from sys_user where id=? and role='TECH' and enabled=1")
+                        .param(Actor.id())
+                        .query(Long.class)
+                        .optional()
+                        .orElse(null));
+    }
+
+    record Colleague(long id, String name) {}
+
+    @GetMapping("/tech/colleagues")
+    @PreAuthorize("hasRole('TECH')")
+    public Result<?> colleagues() {
+        return Result.ok(
+                db.sql(
+                                """
+select id,real_name as name from sys_user where dept_id=? and role='TECH' and enabled=1
+and id<>? and on_duty_status='ON_DUTY' and duty_date=current_date order by id
+""")
+                        .params(room(), Actor.id())
+                        .query(Colleague.class)
+                        .list());
+    }
+
+    record Transfer(long targetId) {}
+
+    @PostMapping("/tech/{id}/handover")
+    @PreAuthorize("hasRole('TECH')")
+    @Transactional(rollbackFor = Exception.class)
+    public Result<?> transfer(@PathVariable long id, @RequestBody Transfer target) {
+        long room = room();
+        var staff = ExamStaff.onDuty(db, room);
+        require(
+                staff.contains(Actor.id())
+                        && staff.contains(target.targetId())
+                        && target.targetId() != Actor.id(),
+                403,
+                "只可交接给同室在岗同事");
+        changed(
+                db.sql(
+                                """
+update exam_schedule_plan set handover_from=?,handover_at=current_timestamp,technician_id=?
+where id=? and dept_id=? and status='CALLED' and technician_id=?
+""")
+                        .params(Actor.id(), target.targetId(), id, room, Actor.id())
+                        .update());
+        return Result.ok(true);
     }
 
     record Report(
@@ -145,15 +208,15 @@ join exam_schedule_plan s on s.exam_order_id=o.id where s.id=?) for update
                                     """
 select u.id from sys_user u join department d on d.id=u.dept_id
 where u.id=? and u.enabled=1 and d.enabled=1 and d.dept_type='EXAM'
-and (?=0 or u.on_duty_status='ON_DUTY')
+and u.on_duty_status='ON_DUTY' and u.duty_date=current_date
 and d.id=(select dept_id from exam_schedule_plan where id=?) for update
 """)
-                            .params(Actor.id(), text == null ? 1 : 0, id)
+                            .params(Actor.id(), id)
                             .query(Long.class)
                             .optional()
                             .isPresent(),
                     403,
-                    "仅可操作本人检查室的项目");
+                    "请先上班打卡，仅可操作本人检查室的项目");
         long order =
                 found(
                         db.sql("select o.id " + ExamQueues.PAID + " and s.id=? for update")
@@ -293,10 +356,15 @@ and not exists(select 1 from exam_order where reg_id=? and status in ('PENDING_P
                         .selectList(new QueryWrapper<Department>().eq("dept_type", "EXAM"))
                         .stream()
                         .collect(Collectors.toMap(r -> r.id, r -> r));
-        var staffed = new HashSet<>(db.sql("""
-                select distinct dept_id from sys_user where role='TECH' and enabled=1
-                and pending_review=0 and on_duty_status='ON_DUTY' and dept_id is not null
-                """).query(Long.class).list());
+        var staffed =
+                new HashSet<>(
+                        db.sql(
+                                        """
+select distinct dept_id from sys_user where role='TECH' and enabled=1
+and pending_review=0 and on_duty_status='ON_DUTY' and duty_date=current_date and dept_id is not null
+""")
+                                .query(Long.class)
+                                .list());
         var deps = edges.selectList(null);
         var nodes = new LinkedHashMap<String, SchedulingService.Node>();
         var usedRooms = new LinkedHashMap<Long, Department>();
@@ -311,8 +379,7 @@ and not exists(select 1 from exam_order where reg_id=? and status in ('PENDING_P
             if (!mine.contains(s.id)) continue;
             var room = found(rooms.get(s.deptId));
             require(room.enabled, 409, "检查室已暂停服务，请联系窗口核对");
-            require(staffed.contains(room.id), 409,
-                    room.name + "当前无在岗医技人员，请先联系窗口，暂勿前往");
+            require(staffed.contains(room.id), 409, room.name + "当前无在岗医技人员，请先联系窗口，暂勿前往");
             if (usedRooms.putIfAbsent(room.id, room) == null)
                 room.currentQueueCount = count.get(s.id);
             var source = found(catalog.get(s.examCode));

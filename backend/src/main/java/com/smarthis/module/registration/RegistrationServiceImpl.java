@@ -17,6 +17,9 @@ import java.util.*;
 
 @Service
 public class RegistrationServiceImpl implements RegistrationService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.smarthis.module.resource.ClinicHours hours;
+
     private final RegistrationMapper records;
     private final DoctorScheduleMapper schedules;
     private final PatientProfileMapper patients;
@@ -62,7 +65,7 @@ public class RegistrationServiceImpl implements RegistrationService {
                     "患者账号已失效，请重新核对档案");
         }
         var slot = found(schedules.selectById(scheduleId));
-        require(!slot.workDate.isBefore(LocalDate.now()), 409, "排班已过期");
+        hours.check(slot.id);
         require(
                 db.sql(
                                 """

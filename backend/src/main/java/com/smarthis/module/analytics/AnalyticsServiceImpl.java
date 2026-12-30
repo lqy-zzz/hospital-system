@@ -101,8 +101,10 @@ public class AnalyticsServiceImpl implements AnalyticsService {
                         .setScale(1, RoundingMode.HALF_UP);
         long lowStock =
                 db.sql(
-                                "select count(*) from drug where stock_qty <= safety_stock and"
-                                        + " enabled=1")
+                                "select count(*) from drug d where stock_qty - (select"
+                                        + " coalesce(sum(remaining),0) from drug_batch b where"
+                                        + " b.drug_id=d.id and b.expires_on<current_date) <="
+                                        + " safety_stock and enabled=1")
                         .query(Long.class)
                         .single();
         return new Overview(
@@ -120,7 +122,14 @@ public class AnalyticsServiceImpl implements AnalyticsService {
     @Override
     public List<Congestion> congestion() {
         Instant sampledAt = Instant.now();
-        return departments.selectList(null).stream()
+        var units = departments.selectList(null);
+        if (!demoData) {
+            com.smarthis.module.resource.ResourceServiceImpl.fillOutpatientCounts(db, units);
+            var queues = com.smarthis.module.scheduling.ExamQueues.counts(db, 0);
+            for (var d : units)
+                if ("EXAM".equals(d.deptType)) d.currentQueueCount = queues.getOrDefault(d.id, 0);
+        }
+        return units.stream()
                 .filter(d -> Boolean.TRUE.equals(d.enabled))
                 .map(d -> buildCongestion(d, sampledAt))
                 .toList();

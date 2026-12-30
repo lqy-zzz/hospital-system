@@ -11,6 +11,8 @@ type Review = {
     department: string
   }
   prescription: {
+    doseCount?: number
+    preparation?: string
     id: number
     createdAt: string
     rxNo: string
@@ -66,6 +68,11 @@ export default function ReviewDesk() {
                 ? '有预警，请复核 · ' + p.auditSummary.replace(/\b[A-Z][A-Z0-9_]+ /g, '')
                 : '通过'}
             </p>
+            {p.doseCount && (
+              <p className="break-all">
+                共 {p.doseCount} 剂 · 煎服方式　{p.preparation}
+              </p>
+            )}
             {items.map((i) => (
               <div key={i.id} className="rowline">
                 <strong className="mr-3">

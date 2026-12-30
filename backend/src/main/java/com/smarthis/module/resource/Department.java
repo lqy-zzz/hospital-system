@@ -18,6 +18,9 @@ public class Department {
     public Integer floorNo;
     public Integer zoneIndex;
     public Integer avgServiceMinutes;
+    public Integer amMinutes;
+    public Integer pmMinutes;
+    public Integer returnPercent;
     public Integer currentQueueCount;
     public Boolean enabled;
     public LocalDateTime createdAt;

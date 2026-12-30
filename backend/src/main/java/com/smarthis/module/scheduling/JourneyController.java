@@ -43,7 +43,10 @@ public class JourneyController {
             String status,
             String reportText,
             LocalDateTime finishedAt,
-            String reporter) {}
+            String reporter,
+            long orderId,
+            LocalDate appointmentDate,
+            java.math.BigDecimal refundAmount) {}
 
     record Rx(
             long id,
@@ -52,9 +55,38 @@ public class JourneyController {
             String pharmacyType,
             String status,
             String reviewNote,
-            LocalDateTime dispensedAt) {}
+            LocalDateTime dispensedAt,
+            Integer doseCount,
+            String preparation) {}
 
     record Progress(List<Visit> visits, List<Exam> exams, List<Rx> prescriptions) {}
+
+    record Alert(String eventKey, String message) {}
+
+    @GetMapping("/alerts")
+    @PreAuthorize("hasRole('PATIENT')")
+    public Result<?> alerts() {
+        var alerts =
+                db.sql(
+                                """
+select concat('visit-',r.id,'-',r.status) as event_key,
+case when r.status='IN_CONSULT' then concat(d.name,' 已叫号，请到诊室') else concat('请返回',d.name,' 等候复诊') end as message
+from registration r join department d on d.id=r.dept_id join patient_profile p on p.id=r.patient_id
+where p.user_id=:uid and r.status in ('IN_CONSULT','RETURN_WAIT')
+union all
+select concat('exam-',s.id,'-',s.status),
+case when s.status='CALLED' then concat(d.name,' 已叫号，请前往检查') else concat(s.exam_name,' 报告已发布') end
+from exam_schedule_plan s join exam_order o on o.id=s.exam_order_id join patient_profile p on p.id=o.patient_id join department d on d.id=s.dept_id
+where p.user_id=:uid and (s.status='CALLED' or (s.status='DONE' and s.finished_at>=current_date))
+union all
+select concat('rx-',r.id),case when r.pharmacy_type='TCM' then '请到中药房取药' else '请到西药房取药' end
+from prescription r join patient_profile p on p.id=r.patient_id where r.status='PAID' and p.user_id=:uid
+""")
+                        .param("uid", Actor.id())
+                        .query(Alert.class)
+                        .list();
+        return Result.ok(alerts);
+    }
 
     @GetMapping("/journey")
     @PreAuthorize("hasRole('PATIENT')")
@@ -84,12 +116,12 @@ where p.user_id=? and r.status<>'CANCELLED' order by r.id desc
                                 """
 select s.id,o.reg_id,s.exam_name,d.name as room,coalesce(s.order_price,case when (select count(*) from exam_schedule_plan h where h.exam_order_id=o.id)=1
     then o.total_amount end) as price,s.floor_no,
-case when o.status='PENDING_PAY' then o.status else s.status end as status,
-s.report_text,s.finished_at,u.real_name as reporter
+case when o.status='PENDING_PAY' then o.status when s.status='PENDING' and o.appointment_date>current_date then 'RESCHEDULED' else s.status end as status,
+s.report_text,s.finished_at,u.real_name as reporter,o.id as order_id,o.appointment_date,o.refund_amount
 from exam_order o join patient_profile p on o.patient_id=p.id
 join exam_schedule_plan s on o.id=s.exam_order_id join department d on d.id=s.dept_id
 left join sys_user u on u.id=s.technician_id
-where p.user_id=? and o.status<>'CANCELLED' order by o.id,s.step_order
+where p.user_id=? order by o.id,s.step_order
 """)
                         .param(user)
                         .query(Exam.class)
@@ -97,7 +129,7 @@ where p.user_id=? and o.status<>'CANCELLED' order by o.id,s.step_order
         var rx =
                 db.sql(
                                 """
-select x.id,x.reg_id,x.rx_no,x.pharmacy_type,x.status,x.review_note,x.dispensed_at
+select x.id,x.reg_id,x.rx_no,x.pharmacy_type,x.status,x.review_note,x.dispensed_at,x.dose_count,x.preparation
 from prescription x join patient_profile p on p.id=x.patient_id
 where p.user_id=? and x.status not in ('AUDIT_BLOCKED','REPLACED','CANCELLED') order by x.id
 """)

@@ -26,6 +26,27 @@ public final class ExamCatalog {
     }
 
     public static void install(JdbcClient db) {
+        column(db, "sys_user", "duty_date", "date");
+        column(db, "department", "am_minutes", "int not null default 180");
+        column(db, "department", "pm_minutes", "int not null default 180");
+        column(db, "department", "return_percent", "int not null default 10");
+        column(db, "prescription", "dose_count", "int");
+        column(db, "prescription", "preparation", "varchar(200)");
+        column(db, "exam_order", "appointment_date", "date");
+        column(db, "exam_order", "refund_amount", "decimal(10,2)");
+        column(db, "exam_order", "refund_reason", "varchar(200)");
+        column(db, "exam_order", "refunded_at", "datetime");
+        column(db, "exam_order", "refunded_by", "bigint");
+        column(db, "exam_schedule_plan", "handover_from", "bigint");
+        column(db, "exam_schedule_plan", "handover_at", "datetime");
+        db.sql(
+                        """
+create table if not exists drug_batch (
+ id bigint auto_increment primary key, drug_id bigint not null, batch_no varchar(48) not null,
+ expires_on date not null, remaining int not null, unique(drug_id,batch_no)
+)
+""")
+                .update();
         column(db, "exam_item", "category", "varchar(32) not null default '其他检查'");
         column(db, "exam_schedule_plan", "order_price", "decimal(10,2)");
         column(db, "prescription", "pharmacy_type", "varchar(8) not null default 'WEST'");

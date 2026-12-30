@@ -1,3 +1,4 @@
+import PatientAlerts from '../pages/PatientAlerts'
 import { Component, useEffect, useRef, useState, lazy, Suspense, type ReactNode } from 'react'
 import {
   ArrowLeft,
@@ -290,6 +291,7 @@ export default function Shell({ user, logout }: { user: User; logout: () => void
         </nav>
       </div>
       <main className="o3-main">
+        {me.role === 'PATIENT' && <PatientAlerts key={me.id} />}
         <PageBoundary key={path}>
           <Suspense fallback={<p>正在加载…</p>}>
             {patientId && !allowed ? (

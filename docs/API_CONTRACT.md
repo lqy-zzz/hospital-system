@@ -42,7 +42,7 @@
 
 - 新页面调用 `POST /auth/signup`，请求示例为 `{"phone":"13800000511","realName":"演示医生","role":"DOCTOR","password":"Training8"}`。手机号为 11 位演示登录名，首位 1，第二位 3–9。不发送真实短信。姓名必填，最长 50 个字符。注册和重置密码均要求 8 个字符以上，UTF-8 长度不超过 72 字节。账号冲突返回 409。
 - 注册返回账号信息，不返回令牌。PATIENT 额外必填 6 位字符串 `code`，验证成功后自动创建独立档案，禁止按同号匹配既有病历。DOCTOR、CASHIER、PHARMACIST、TECH 的申请初始为 `enabled=false, pendingReview=true`，密码正确但未审核时登录返回 403。ADMIN 不接受自助注册。兼容接口 `/auth/register` 始终只创建患者，必须同时提交 `phone` 和 `code`，手机号形式的 username 必须与 phone 相同。既有账号继续按原用户名登录。
-- 管理员向 `/admin/users/{id}/review` 提交 `{"approve":true,"deptId":1}`。系统只允许对应角色的开放门诊、收费、药房科室。提交 `{"approve":false}` 仅撤销待审申请，允许重新注册。状态冲突返回 409。
+- 管理员向 `/admin/users/{id}/review` 提交 `{"approve":true,"deptId":1}`。系统只允许对应角色的开放门诊、检查室、收费窗口或药房。提交 `{"approve":false}` 仅撤销待审申请，允许重新注册。状态冲突返回 409。
 - 管理员核验身份后调用 `/admin/users/{id}/reset-code`，仅面向已启用的非管理员。响应含 `code` 和 `expiresInMinutes`，有效期 15 分钟，重新签发立即覆盖旧码。数据库只保存摘要和失效时间。
 - 删除账号时服务端核对 ID 和完整登录账号。管理员或本人返回 403，待审核申请、账号不匹配、仍在候诊或接诊返回 409，已删除或不存在返回 404。待审核员工可驳回。删除医生会关闭当天和以后的排班。
 - 删除会清除登录凭据、重置码及账号手机号，吊销会话并移出账号列表。原用户 ID 和姓名保留以便追溯业务，患者档案及账单不删除。手机号重新注册后获得全新 ID 和独立档案。原档案不再用于新挂号。团队入口不开放管理接口。
@@ -284,7 +284,7 @@ async function saveMyProfile(update: PatientUpdate) {
 | GET /scheduling/journey | 患者 | 只返回本人 visits、exams、prescriptions。挂号费与诊疗状态分开。检查含地点、报告、签发人和完成时间，处方排除已撤销、被替换和被拦截的版本 |
 | GET /scheduling/tech/queue | 医技人员 TECH | 按缴费时间列出本人检查室的已付项目，含明细 id、患者姓名、单号、项目、状态和叫号人编号 |
 | POST /scheduling/tech/{id}/call | 医技人员 | 空对象。检查前置约束和间隔，通过后将 PENDING 改为 CALLED |
-| POST /scheduling/tech/{id}/report | 原叫号医技人员 | {"text":"虚构实训报告"}，非空且最多 2000 字符。保存报告和签发时间并置为 DONE，不能重复发布 |
+| POST /scheduling/tech/{id}/report | 当前负责的在岗医技人员 | {"text":"虚构实训报告"}，非空且最多 2000 字符。保存报告和签发时间并置为 DONE，不能重复发布 |
 | GET /pharmacy/reviews | 药师 | 返回待审处方数组。每条含 context、prescription 和 items，展示姓名、就诊卡号、过敏史、诊断、开方医生、药品与用法 |
 | POST /pharmacy/reviews/{id} | 药师 | {"approve":true,"reason":""}，审核意见最多 500 字符。退回必须填原因。仅 PENDING_REVIEW 可审核，重复处理返回 409 |
 | GET /pharmacy/reviews/returned/{regId} | 本次接诊医生 | 查询 RETURNED 处方、审核意见和原明细 |
@@ -294,3 +294,26 @@ async function saveMyProfile(update: PatientUpdate) {
 - 医生结束本次接诊时有未完成检查则转入 WAIT_EXAM。每张申请单全部完成才置 DONE，同次就诊的最后一单完成后转 RETURN_WAIT。医生跨日也可叫回原挂号，不重复占用号源或收取挂号费。检查未完成时提交新处方返回 409。
 - 药师通过后转 PENDING_PAY 并在同一事务生成一张账单。退回转 RETURNED，已完诊挂号重新进入原医生队列。医生通过 POST /doctor/prescriptions 传入原单编号 replacesId 和完整明细，重新执行前置审方。新单通过预检后旧单转 REPLACED。未处理退方禁止完诊。
 - 已缴费的 PAID 处方进入发药队列，响应另含 patientName 和 patientNo。确认发药成功转 DISPENSED。既有账单仍按原支付、发药状态继续处理。
+
+## 门诊、医技交班和库存增补
+
+以下路径沿用 `/api/v1` 前缀。日期按医院服务器本地日期计算。
+
+- `GET /departments` 的门诊排队人数为当天已缴挂号费且候诊的患者与待复诊患者的去重人数。已叫号、未付款、退号和完诊均不占候诊队列。团队运营看板使用实际门诊及检查队列，独立演示看板仍支持模拟。
+- `POST /departments` 新增 `amMinutes`（30–300）、`pmMinutes`（30–240）、`returnPercent`（0–50），默认分别为 180、180、10。自动排班按扣除预留时间后的班长除以医生近 28 天本科接诊均值向下取整，最少 1 号。取 2–120 分钟的完诊样本，少于 3 次用科室均值，否则向上取整并限制在科室均值的半倍至两倍之间。历史需求可下调放号量。已有号源总量不重算。
+- `GET /schedules` 返回 `expired` 和 `endTime`。上午 08 点、下午 14 点开始，夜诊 21 点截止。截止时刻起新排班、挂号、补缴挂号费返回 409。已付款挂号不自动作废。
+- `GET /scheduling/alerts` 仅患者本人，返回含 `eventKey` 和 `message` 的提醒列表。覆盖接诊、检查叫号、当日报告、复诊和取药。页面每 10 秒和切回前台时刷新，确认后当前页面会话不再重复提示。
+
+| 接口 | 角色 | 行为 |
+|---|---|---|
+| GET、POST /scheduling/tech/duty | 医技 | 查询布尔值，提交 `{"onDuty":true}` 或 false。当日有效，跨日须重新打卡。未上班队列为空，叫号和报告返回 403 |
+| GET /scheduling/tech/colleagues | 医技 | 本检查室其他在岗人员的 id 和 name |
+| POST /scheduling/tech/{id}/handover | 医技 | 已叫号项目的负责人提交 `{"targetId":数字编号}`，目标须为同室其他在岗人员。记录交出人和时间，接班人继续签发 |
+| POST /scheduling/orders/{id}/reschedule | 本人、收费员、管理员 | 提交 date（YYYY-MM-DD），今天至未来 30 天。仅处理已缴单的未检项目，改约当天须有人在岗。未来项目到期前退出实时路线及队列 |
+| POST /scheduling/orders/{id}/refund | 收费员、管理员 | 提交 reason（1–200 字）及可选的 expectedAmount 核对可退金额。返回模拟退款金额。已叫号、重复退费、部分退费缺少历史单价或金额已变均返回 409 |
+
+开单、缴费检查对应检查室是否有人当日上岗。有已叫号项目须先完成或交接。最后一位值班人有到期已缴项目时不能下班或删除账号。已叫号的检查单暂不可改约或退费。全部退费时账单记 REFUNDED，部分退费保留已完成报告，账单为 PAID 且金额改为净额。原检查单保留原价、退费原因、金额、时间和操作人。无未结检查时自动进入待复诊。
+
+`GET /billing/records` 检查账单补充 orderStatus、appointmentDate、refundAmount、refundable。`GET /scheduling/journey` 检查补充 orderId、appointmentDate、refundAmount（按单统计），新增 RESCHEDULED 和 CANCELLED 状态。含中药的处方提交时必须提供 doseCount（1–99 的整数）与 preparation（煎服方式，最多 200 字），只写入中药处方，患者进度同步显示。每项 qty 是整张处方发药总量。
+
+新增及补货 `POST /pharmacy/drugs` 必填 batchNo（最多 48 字）及 expiresOn（当天或以后）。同药同批须保持相同有效期。列表增加 batches、expiredQty、nearExpiryQty（含今天到未来 30 天）、usableQty，安全库存按可发数量判断。发药在同一事务中按有效期从早到晚扣减，再使用升级前未登记的库存。过期库存不可发药，数量不足整单回滚。

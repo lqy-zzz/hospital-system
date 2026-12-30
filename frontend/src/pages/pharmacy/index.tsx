@@ -1,11 +1,50 @@
 import { useRef, useEffect, useState, type FormEvent } from 'react'
 import { get, post, type Drug, type User } from '../../api'
 
-type Inventory = Drug & { stockQty: number; safetyStock: number; lowStock: boolean }
+type Inventory = Drug & {
+  batches: { batchNo: string; expiresOn: string; remaining: number }[]
+  usableQty: number
+  expiredQty: number
+  nearExpiryQty: number
+  stockQty: number
+  safetyStock: number
+  lowStock: boolean
+}
+function BatchFields({ name }: { name: string }) {
+  return (
+    <>
+      <input
+        className="entry"
+        style={{ width: 110 }}
+        aria-label={name + '批号'}
+        name="batchNo"
+        maxLength={48}
+        placeholder="批号"
+        required
+      />
+      <label className="field">
+        有效期至
+        <input
+          className="entry"
+          aria-label={name + '有效期'}
+          name="expiresOn"
+          type="date"
+          required
+        />
+      </label>
+    </>
+  )
+}
 type Pending = {
   patientName: string
   patientNo: string
-  prescription: { id: number; rxNo: string; patientId: number }
+  prescription: {
+    doseCount?: number
+    preparation?: string
+    id: number
+    rxNo: string
+    patientId: number
+  }
   items: { id: number; drugName: string; qty: number; dosageUsage: string }[]
 }
 
@@ -80,7 +119,12 @@ export default function Pharmacy({ user }: { user: User }) {
     const values = new FormData(form)
     const stockQty = Number(values.get('stockQty'))
     const input = drug
-      ? { id: drug.id, stockQty }
+      ? {
+          id: drug.id,
+          stockQty,
+          batchNo: values.get('batchNo'),
+          expiresOn: values.get('expiresOn'),
+        }
       : {
           ...Object.fromEntries(values),
           stockQty,
@@ -127,6 +171,11 @@ export default function Pharmacy({ user }: { user: User }) {
           <article className="border-t py-3 space-y-2" key={rx.id}>
             <b>{rx.rxNo}</b> · {patientName} · {patientNo}
             <ul>
+              {rx.doseCount && (
+                <p className="break-all">
+                  共 {rx.doseCount} 剂 · 煎服方式　{rx.preparation}
+                </p>
+              )}
               {items.map((item) => (
                 <li key={item.id}>
                   {item.drugName} × {item.qty} · {item.dosageUsage}
@@ -165,19 +214,48 @@ export default function Pharmacy({ user }: { user: User }) {
               {drugs.map((drug) => (
                 <tr key={drug.id}>
                   <td>
-                    <b>{drug.name}</b> <small>{drug.pharmacyType === 'TCM' ? '中药' : '西药'}</small>
+                    <b>{drug.name}</b>{' '}
+                    <small>{drug.pharmacyType === 'TCM' ? '中药' : '西药'}</small>
                     {user.role === 'ADMIN' && (
-                      <button className="textlink ml-2" disabled={busy} onClick={() => {
-                        const type = drug.pharmacyType === 'TCM' ? 'WEST' : 'TCM'
-                        const target = type === 'TCM' ? '中药房' : '西药房'
-                        if (window.confirm(`将${drug.name}调整至${target}？`))
-                          void write(`/pharmacy/drugs/${drug.id}/assignment`, { pharmacyType: type }, `已调整至${target}`)
-                      }}>调整归属</button>
+                      <button
+                        className="textlink ml-2"
+                        disabled={busy}
+                        onClick={() => {
+                          const type = drug.pharmacyType === 'TCM' ? 'WEST' : 'TCM'
+                          const target = type === 'TCM' ? '中药房' : '西药房'
+                          if (window.confirm(`将${drug.name}调整至${target}？`))
+                            void write(
+                              `/pharmacy/drugs/${drug.id}/assignment`,
+                              { pharmacyType: type },
+                              `已调整至${target}`,
+                            )
+                        }}
+                      >
+                        调整归属
+                      </button>
                     )}
                   </td>
                   <td>{drug.spec}</td>
                   <td>
-                    {drug.stockQty} {drug.unit}
+                    可发 {drug.usableQty} {drug.unit}
+                    {!!drug.expiredQty && <p className="text-red-700">已过期 {drug.expiredQty}</p>}
+                    {!!drug.nearExpiryQty && (
+                      <p className="text-amber-700">30 天内到期 {drug.nearExpiryQty}</p>
+                    )}
+                    <details>
+                      <summary>在库 {drug.stockQty} · 批次</summary>
+                      {drug.batches.map((b) => (
+                        <p key={b.batchNo}>
+                          {b.batchNo}　{b.expiresOn} 到期，余 {b.remaining}
+                        </p>
+                      ))}
+                      {drug.stockQty > drug.batches.reduce((n, b) => n + b.remaining, 0) && (
+                        <p>
+                          批次未登记{' '}
+                          {drug.stockQty - drug.batches.reduce((n, b) => n + b.remaining, 0)}
+                        </p>
+                      )}
+                    </details>
                   </td>
                   <td>{drug.safetyStock}</td>
                   <td>
@@ -187,6 +265,7 @@ export default function Pharmacy({ user }: { user: User }) {
                   </td>
                   <td>
                     <form className="actions" onSubmit={(e) => supply(e, drug)}>
+                      <BatchFields name={drug.name} />
                       <input
                         className="entry"
                         style={{ width: 92 }}
@@ -211,6 +290,7 @@ export default function Pharmacy({ user }: { user: User }) {
       <details className="panel mt-5">
         <summary>新增药品</summary>
         <form className="mt-4 grid gap-3 sm:grid-cols-2" onSubmit={(e) => supply(e)}>
+          <BatchFields name="新增药品" />
           {Object.entries({
             drugCode: '药品编码',
             name: '药品名称',
@@ -241,8 +321,12 @@ export default function Pharmacy({ user }: { user: User }) {
             </label>
           ))}
           {user.role === 'ADMIN' && (
-            <label className="field">归属药房
-              <select name="pharmacyType"><option value="WEST">西药房</option><option value="TCM">中药房</option></select>
+            <label className="field">
+              归属药房
+              <select name="pharmacyType">
+                <option value="WEST">西药房</option>
+                <option value="TCM">中药房</option>
+              </select>
             </label>
           )}
           <button className="outline-btn" disabled={busy}>

@@ -185,6 +185,8 @@ where doctor_id=? and work_date>=current_date and status in ('OPEN','FULL')
                     .update();
             requireNoVisit("doctor_id=?", id);
         } else if ("TECH".equals(user.role)) {
+            if (user.deptId != null)
+                com.smarthis.module.scheduling.ExamStaff.leave(db, user.deptId, id);
             require(
                     db.sql(
                                     "select id from exam_schedule_plan where technician_id=? and"

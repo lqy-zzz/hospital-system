@@ -17,6 +17,9 @@ import java.util.*;
 
 @Service
 public class ResourceServiceImpl implements ResourceService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.smarthis.module.resource.ClinicHours hours;
+
     private final DepartmentMapper departments;
     private final DoctorScheduleMapper slots;
     private final RosterService roster;
@@ -42,9 +45,29 @@ public class ResourceServiceImpl implements ResourceService {
                         new QueryWrapper<Department>().eq("id", id).last("for update")));
     }
 
+    public static void fillOutpatientCounts(
+            org.springframework.jdbc.core.simple.JdbcClient db, List<Department> result) {
+        var waiting = new HashMap<Long, Integer>();
+        db.sql(
+                        """
+select r.dept_id,count(distinct r.patient_id) from registration r join doctor_schedule s on s.id=r.schedule_id
+join billing_record b on b.biz_type='REG' and b.biz_id=r.id and b.status='PAID'
+where (r.status='WAITING' and s.work_date=current_date) or r.status='RETURN_WAIT' group by r.dept_id
+""")
+                .query(
+                        rs -> {
+                            while (rs.next()) waiting.put(rs.getLong(1), rs.getInt(2));
+                            return true;
+                        });
+        for (var d : result)
+            if ("OUTPATIENT".equals(d.deptType))
+                d.currentQueueCount = waiting.getOrDefault(d.id, 0);
+    }
+
     @Override
     public List<Department> departments() {
         var result = departments.selectList(new QueryWrapper<Department>().orderByAsc("id"));
+        fillOutpatientCounts(db, result);
         if (Actor.is("PATIENT")) {
             var counts = com.smarthis.module.scheduling.ExamQueues.counts(db, 0);
             for (var d : result)
@@ -152,6 +175,14 @@ limit 1 for update
                                 || input.zoneIndex >= 1 && input.zoneIndex <= 10),
                 400,
                 "排队或分区参数无效");
+        require(
+                (input.amMinutes == null || input.amMinutes >= 30 && input.amMinutes <= 300)
+                        && (input.pmMinutes == null
+                                || input.pmMinutes >= 30 && input.pmMinutes <= 240)
+                        && (input.returnPercent == null
+                                || input.returnPercent >= 0 && input.returnPercent <= 50),
+                400,
+                "请核对上下午时长和复诊预留比例");
         input.createdAt = null;
         if (input.id == null) departments.insert(input);
         else changed(departments.updateById(input));
@@ -176,6 +207,16 @@ limit 1 for update
                                             + " u.role='DOCTOR' and"
                                             + " u.dept_id=doctor_schedule.dept_id")
                                 .orderByAsc("id"));
+        var units =
+                departments.selectList(null).stream()
+                        .collect(java.util.stream.Collectors.toMap(d -> d.id, d -> d));
+        var now = hours.now();
+        for (var slot : list) {
+            var unit = units.get(slot.deptId);
+            var end = ClinicHours.end(slot.timeSlot, unit.amMinutes, unit.pmMinutes);
+            slot.endTime = end.toString();
+            slot.expired = ClinicHours.expired(slot.workDate, end, now);
+        }
         attachDoctorNames(list);
         return list;
     }
@@ -228,6 +269,8 @@ limit 1 for update
                         == 0,
                 409,
                 "该医生同日同时段已有排班，请调整日期或时段后重新提交");
+        var end = ClinicHours.end(input.timeSlot(), department.amMinutes, department.pmMinutes);
+        require(!ClinicHours.expired(input.workDate(), end, hours.now()), 409, "该班次已结束，请调整出诊日期或时段");
         var slot = new DoctorSchedule();
         slot.doctorId = input.doctorId();
         slot.deptId = input.deptId();
@@ -237,6 +280,8 @@ limit 1 for update
         slot.regFee = input.regFee();
         slots.insert(slot);
         var created = slots.selectById(slot.id);
+        created.endTime = end.toString();
+        created.expired = false;
         created.doctorName = doctor.realName;
         created.doctorOnDutyStatus = doctor.onDutyStatus;
         return created;
