@@ -1,4 +1,4 @@
-# 医院系统 SmartHIS 文档交付体系索引
+# 东软云医院HIS智慧门诊 文档交付体系索引
 
 [临床工作台验收记录和截图](../verification/o3/README.md) · [旧库增量升级](../migrations/v1.2.sql)
 

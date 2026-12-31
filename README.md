@@ -1,11 +1,11 @@
-# 医院系统 · SmartHIS 智慧医院门诊与智能调度平台
+# 东软云医院HIS智慧门诊
 
 > **6 日实训团队协同仓库（`2026-12-27` ~ `2027-01-02`）**  
 > 定位：**门诊全闭环业务 + 多项检查 DAG 智能调度 + 前置合理用药审方 + 并发防超卖 + 运营决策看板**。
 
 ---
 
-## SmartHIS v3.0.1
+## 东软云医院HIS智慧门诊 v3.0.1
 
 [正式版下载](https://github.com/lqy-zzz/hospital-system/releases/tag/v3.0.1) · [账号管理](docs/QUICKSTART.md#删除账号) · [v3.0.0 六人分支整合与验收记录](docs/verification/v3.0.0.md)
 

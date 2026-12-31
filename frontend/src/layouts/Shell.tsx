@@ -232,7 +232,7 @@ export default function Shell({ user, logout }: { user: User; logout: () => void
           <Menu />
         </button>
         <button className="wordmark" onClick={() => go(home.path)}>
-          <Cross size={21} strokeWidth={3} /> SmartHIS <span>智慧门诊</span>
+          <Cross size={21} strokeWidth={3} /> 东软云医院HIS <span>智慧门诊</span>
         </button>
         {canFilter ? (
           <button

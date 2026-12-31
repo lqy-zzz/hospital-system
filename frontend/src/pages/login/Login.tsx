@@ -147,7 +147,7 @@ export default function Login({ onLogin }: { onLogin: (user: User) => void }) {
       <header className="topbar">
         <div className="wordmark">
           <Cross size={21} strokeWidth={3} />
-          SmartHIS <span>智慧门诊</span>
+          东软云医院HIS <span>智慧门诊</span>
         </div>
         <div className="clinic">
           <MapPin size={17} />
